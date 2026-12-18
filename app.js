@@ -1411,34 +1411,65 @@ const Incidencias = {
 // ══════════════════════════════════════════════════════════════
 // 4 · INFORMES — solo lectura, con animación al cargar
 // ══════════════════════════════════════════════════════════════
+// Rango [from, to) que se pide a /api/reports. 'dia' es un día concreto
+// elegido en el calendario; semana empieza en lunes. Sin horas ni zonas.
+// <rango-informe>
+function rangoInforme(periodo, hoy, dia) {
+  if (periodo === 'dia' && dia) return { from: dia, to: sumarDias(dia, 1) };
+  if (periodo === 'semana') {
+    const p = hoy.split('-').map(Number);
+    const sem = new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay();   // 0 = domingo
+    return { from: sumarDias(hoy, sem === 0 ? -6 : 1 - sem), to: sumarDias(hoy, 1) };
+  }
+  if (periodo === 'mes') return { from: hoy.slice(0, 8) + '01', to: sumarDias(hoy, 1) };
+  return { from: hoy, to: sumarDias(hoy, 1) };
+}
+// </rango-informe>
+
 const Informes = {
-  periodo: 'hoy', datos: null, cargado: false,
+  periodo: 'hoy', dia: null, datos: null, cargado: false,
 
   abrir: function () { if (!this.cargado) this.cargar(); else this.pintar(); },
 
-  rango: function () {
-    const hoy = hoyYmd();
-    if (this.periodo === 'semana') { const d = new Date(hoy + 'T12:00:00'); const dia = d.getDay(); return { from: sumarDias(hoy, dia === 0 ? -6 : 1 - dia), to: sumarDias(hoy, 1) }; }
-    if (this.periodo === 'mes') return { from: hoy.slice(0, 8) + '01', to: sumarDias(hoy, 1) };
-    return { from: hoy, to: sumarDias(hoy, 1) };
-  },
+  rango: function () { return rangoInforme(this.periodo, hoyYmd(), this.dia); },
 
   cargar: async function () {
     this.cargado = true;
     $('p-informes').innerHTML = '<div class="seg-hueco"></div><div class="kpis">' + skeletons(4).replace(/sk-tarjeta/g, 'sk-tarjeta" style="height:78px') + '</div>';
-    const r = this.rango();
-    try { this.datos = await api('/api/reports?from=' + r.from + '&to=' + r.to); }
-    catch (e) { $('p-informes').innerHTML = '<div class="vacio"><div class="vt">No se pudo cargar</div><div class="vs">' + esc(e.message) + '</div></div>'; return; }
+    const r = this.rango(), pedido = (this.seq = (this.seq || 0) + 1);
+    let datos;
+    try { datos = await api('/api/reports?from=' + r.from + '&to=' + r.to); }
+    catch (e) { if (pedido !== this.seq) return; $('p-informes').innerHTML = '<div class="vacio"><div class="vt">No se pudo cargar</div><div class="vs">' + esc(e.message) + '</div></div>'; return; }
+    if (pedido !== this.seq) return;   // llegó tarde: ya se pidió otro periodo/día (flechas seguidas)
+    this.datos = datos;
     this.pintar();
   },
 
-  cambiar: function (p) { this.periodo = p; this.cargar(); },
+  cambiar: function (p) { this.periodo = p; if (p !== 'dia') this.dia = null; this.cargar(); },
+
+  // Un día concreto: se elige en el calendario (hasta hoy) y luego se recorre con las flechas.
+  abrirCalendario: function () {
+    Calendario.abrir({ valor: this.dia || hoyYmd(), max: hoyYmd(), titulo: 'Ver un día', elegir: (v) => this.irDia(v) });
+  },
+  irDia: function (v) {
+    if (!v || v > hoyYmd()) return;
+    if (v === hoyYmd()) { this.dia = null; this.cambiar('hoy'); return; }
+    this.dia = v; this.cambiar('dia');
+  },
+  moverDia: function (n) { this.irDia(sumarDias(this.dia || hoyYmd(), n)); },
 
   pintar: function () {
     const d = this.datos;
+    const cal = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>';
     let h = '<div class="seg">' +
       ['hoy', 'semana', 'mes'].map(p => '<button class="' + (this.periodo === p ? 'on' : '') + '" onclick="Informes.cambiar(\'' + p + '\')">' + ({ hoy: 'Hoy', semana: 'Semana', mes: 'Mes' }[p]) + '</button>').join('') +
+      '<button class="seg-cal' + (this.periodo === 'dia' ? ' on' : '') + '" onclick="Informes.abrirCalendario()" aria-label="Elegir un día">' + cal + 'Día</button>' +
       '</div>';
+    // Día concreto: flechas para recorrer días y la píldora para saltar a otro.
+    if (this.periodo === 'dia' && this.dia) h += '<div class="tr-fecha">' +
+      '<button class="tr-nav" onclick="Informes.moverDia(-1)" aria-label="Día anterior">‹</button>' +
+      Calendario.boton(this.dia, 'Informes.abrirCalendario()') +
+      '<button class="tr-nav" onclick="Informes.moverDia(1)" aria-label="Día siguiente">›</button></div>';
 
     h += '<div class="kpis">' +
       this.kpi('Cobrado', d.ingresos, true, 'destacado') +
@@ -1447,7 +1478,8 @@ const Informes = {
       this.kpi('Ticket promedio', d.ticketPromedio, true) +
       '</div>';
 
-    h += '<div class="gtitulo">Ingresos por día</div>' + this.grafico(d.porDia || []);
+    // Con un solo día (Hoy o un día elegido) el gráfico sería una única barra: sobra.
+    if (this.periodo === 'semana' || this.periodo === 'mes') h += '<div class="gtitulo">Ingresos por día</div>' + this.grafico(d.porDia || []);
 
     const serv = this.topServicios(d.detalle || []);
     if (serv.length) {

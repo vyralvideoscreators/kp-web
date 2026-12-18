@@ -150,6 +150,7 @@
   .seg .cuenta { background: var(--ink); color: #fff; border-radius: 999px; font-size: 12px; font-weight: 700; min-width: 20px; height: 20px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; }
   .seg button.on .cuenta { background: #fff; color: var(--ink); }
   .seg-hueco { height: 56px; }
+  .seg .seg-cal svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2; fill: none; margin-right: -2px; }
 
   .buscar {
     width: 100%; height: 44px; padding: 0 14px 0 44px; border: 2px solid transparent; border-radius: 999px;
@@ -603,7 +604,7 @@
 <div class="velo" id="velo" onclick="Hoja.fondo()"></div>
 <div class="hoja" id="hoja"></div>
 
-<script src="app.js?v=17"></script>
+<script src="app.js?v=18"></script>
 <script>
   // PWA: registra el Service Worker (sw.js). Solo en contexto seguro (HTTPS o
   // localhost); en la app de Android, que carga por http desde la red local,
