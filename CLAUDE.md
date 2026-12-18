@@ -4,7 +4,7 @@ Fuente de verdad del frontend de la app móvil del dueño (Christian, iPhone/Saf
 Sitio estático en GitHub Pages: `app.magicdesignllc.com` (ver `CNAME`), remoto `vyralvideoscreators/kp-web`.
 Habla con el backend de producción en Railway (`kissesandpaws-production.up.railway.app`). El backend es otro repo y no se modifica desde aquí.
 
-`kissesandpaws-movil-huashu` es una copia antigua sin remoto y sin las FASES 2-6 de avisos: no editar ahí.
+`kissesandpaws-movil-huashu` (repo `vyralvideoscreators/kissesandpaws-movil-huashu`) es una copia antigua sin las FASES 2-6 de avisos, ya retirada del equipo: no usarla.
 
 ## Estructura
 
