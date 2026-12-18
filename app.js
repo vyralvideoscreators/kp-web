@@ -2188,7 +2188,7 @@ function revComprimirFoto(file) {
 
 const Revision = {
   cola: null, items: [], estadoHoy: null, estadoDia: null, fechaTarjeta: null, estado: null, errorEstado: '', form: null, jornada: null, editando: null, formVisible: false,
-  modo: 'conductor', historial: [], pend: [], filtro: { novedades: false, dias: 30 }, indN: 0,
+  modo: 'conductor', historial: [], pend: [], puedeQuitar: false, quitarSel: null, filtro: { novedades: false, dias: 30 }, indN: 0,
   vistaSel: 'frontal', tipoSel: 'rayon', ajusteFotos: false, guardaT: null, alm: null, enviando: false, abiertas: {}, cierraModal: null,
 
   rol: function () { return (Auth.usuario && Auth.usuario.rol) || ''; },
@@ -2233,7 +2233,7 @@ const Revision = {
   alCerrarSesion: function () {
     clearTimeout(this.guardaT);
     if (this.cierraModal) this.cierraModal(false);
-    this.items = []; this.estadoHoy = null; this.estadoDia = null; this.fechaTarjeta = null; this.estado = null; this.form = null; this.editando = null; this.abiertas = {}; this.historial = []; this.pend = []; this.indN = 0; this.jornada = null;
+    this.items = []; this.estadoHoy = null; this.estadoDia = null; this.fechaTarjeta = null; this.estado = null; this.form = null; this.editando = null; this.abiertas = {}; this.historial = []; this.pend = []; this.puedeQuitar = false; this.quitarSel = null; this.indN = 0; this.jornada = null;
     this.pintarIndicador();
   },
   alVolver: function () {
@@ -2261,7 +2261,7 @@ const Revision = {
   refrescarIndicador: async function () {
     if (!Auth.usuario || !getToken()) return;
     try {
-      if (this.puedeLeer()) { const d = await api('/api/vehicle-checks/pendientes'); this.pend = d.pendientes || []; this.indN = this.pend.length; }
+      if (this.puedeLeer()) { const d = await api('/api/vehicle-checks/pendientes'); this.ponerPendientes(d); }
       else {
         this.estadoHoy = await api('/api/vehicle-checks/estado');
         await this.cargarEstadoDia();
@@ -2388,7 +2388,9 @@ const Revision = {
       $('p-revision').innerHTML = h + (r && r.controles ? this.htmlResumenDetalle(r) : (item ? this.htmlResumenForm(item.form) : '')); return;
     }
     // Sin revisión: el formulario.
-    if (est && est.jornada === f && est.requerida === false && !(this.form && this.form.__tocado)) {
+    if (est && est.jornada === f && est.descartada && !(this.form && this.form.__tocado)) {
+      h += '<div class="rev-banner suave">Este día se quitó de pendientes: la revisión ya no es obligatoria, pero puedes registrarla.</div>';
+    } else if (est && est.jornada === f && est.requerida === false && !(this.form && this.form.__tocado)) {
       h += '<div class="rev-banner suave">No hay transportes ese día: la revisión no es obligatoria, pero puedes registrarla.</div>';
     } else if (est && est.requerida && !est.lista) {
       h += '<div class="rev-banner suave">La ruta de ese día aún no está terminada (' + est.terminales + ' de ' + est.paradas + '). ' + (cadenasActivas ? 'Para enviar la revisión, termina cada traslado o ciérralo con un motivo.' : 'Puedes enviar la revisión indicando el motivo si quedó incompleta.') + '</div>';
@@ -2806,7 +2808,7 @@ const Revision = {
         api('/api/vehicle-checks?from=' + desde + '&limit=200' + (this.filtro.novedades ? '&novedades=1' : '')),
         api('/api/vehicle-checks/pendientes'),
       ]);
-      this.historial = h.revisiones || []; this.pend = p.pendientes || []; this.indN = this.pend.length;
+      this.historial = h.revisiones || []; this.ponerPendientes(p);
     } catch (e) { $('p-revision').innerHTML = '<div class="vacio"><div class="vt">No se pudo cargar</div><div class="vs">' + esc(e.message) + '</div></div>'; return; }
     this.pintarHistorial(); this.pintarIndicador();
   },
@@ -2817,9 +2819,7 @@ const Revision = {
     let h = '<div class="seg">' + [7, 30, 90].map((d) => '<button class="' + (fl.dias === d ? 'on' : '') + '" onclick="Revision.filtrar(' + d + ')">' + d + ' días</button>').join('') + '</div>';
     h += '<label class="aj-toggle tarjeta"><span>Solo con novedades</span><span class="sw"><input type="checkbox" ' + (fl.novedades ? 'checked' : '') + ' onchange="Revision.filtrar(0,this.checked)"><i></i></span></label>';
     if (this.esDueno()) h += '<div class="fila-botones" style="margin:0 0 12px"><button class="btn-linea" onclick="Revision.exportarCsv()">Exportar CSV</button><button class="btn-linea btn-solido" onclick="Revision.nueva()">Hacer una revisión</button></div>';
-    if (this.pend.length) {
-      h += '<div class="gtitulo">Pendientes</div>' + this.pend.map((p) => '<div class="tarjeta rev-tarjeta alerta"><div><div class="rt-t">' + esc(diaBonito(p.jornada)) + '</div><div class="rt-s">' + p.terminales + ' de ' + p.paradas + ' traslados terminados · sin revisión</div></div></div>').join('');
-    }
+    if (this.pend.length) h += this.htmlPendientes();
     h += '<div class="gtitulo">Revisiones</div>';
     if (!this.historial.length) h += '<div class="vacio"><div class="vt">Sin revisiones</div><div class="vs">No hay revisiones en este periodo.</div></div>';
     else h += this.historial.map((r) => '<div class="tarjeta" onclick="Revision.ver(\'' + esc(r.id) + '\')"><div class="cita-cab"><span class="cli-nombre">' + esc(diaBonito(r.jornada)) + '</span>' +
@@ -2827,6 +2827,52 @@ const Revision = {
       '<div class="cli-linea">' + esc(r.conductor || '—') + (r.vehiculo ? ' · ' + esc(r.vehiculo) : '') + '</div>' +
       '<div class="tr-pie">' + (r.ruta_incompleta ? '<span class="chip suave">Ruta incompleta</span>' : '') + (r.version > 1 ? '<span class="chip suave">v' + r.version + '</span>' : '') + (r.fotos ? '<span class="chip suave">' + r.fotos + ' foto' + (r.fotos === 1 ? '' : 's') + '</span>' : '') + '</div></div>').join('');
     $('p-revision').innerHTML = h;
+  },
+  // ── Pendientes: días con traslados y sin revisión ──
+  // puedeQuitar lo da el servidor: solo el dueño, y solo si el servidor ya sabe quitarlas.
+  ponerPendientes: function (d) {
+    this.pend = ((d && d.pendientes) || []).filter((p) => p && /^\d{4}-\d{2}-\d{2}$/.test(p.jornada));
+    this.indN = this.pend.length;
+    this.puedeQuitar = !!(d && d.puedeQuitar);
+  },
+  htmlPendientes: function () {
+    const dueno = this.esDueno(), quitar = this.puedeQuitar;
+    let h = '<div class="gtitulo">Pendientes</div>';
+    if (!dueno) h += '<div class="aj-hint" style="margin-bottom:8px">Solo el dueño puede completarlas o quitarlas.</div>';
+    h += this.pend.map((p, i) => '<div class="tarjeta rev-estado alerta"><div class="rt-t">' + esc(diaBonito(p.jornada)) + '</div>' +
+      '<div class="rt-s">' + (Number(p.terminales) || 0) + ' de ' + (Number(p.paradas) || 0) + ' traslados terminados · sin revisión</div>' +
+      (dueno ? '<div class="fila-botones">' + (quitar ? '<button class="btn-linea" onclick="Revision.pedirQuitar(' + i + ')">Quitar</button>' : '') +
+        '<button class="btn-linea btn-solido" onclick="Revision.revisarDia(' + i + ')">Hacer la revisión</button></div>' : '') + '</div>').join('');
+    if (dueno && quitar && this.pend.length > 1) h += '<button class="btn-linea" style="width:100%;margin-bottom:12px" onclick="Revision.pedirQuitar(-1)">Quitar todas (' + this.pend.length + ')</button>';
+    return h;
+  },
+  // El dueño completa la revisión de un día pendiente (el servidor le deja registrarla).
+  revisarDia: function (i) {
+    const p = this.pend[i]; if (!p || !this.esDueno()) return;
+    this.forzarForm = true; this.form = null; this.editando = null; this.abiertas = {}; this.jornada = p.jornada;
+    this.abrir();
+  },
+  // i = índice del pendiente, o -1 para todos. Se guarda la selección: en el onclick solo viaja el índice.
+  pedirQuitar: function (i) {
+    const sel = i < 0 ? this.pend.map((p) => p.jornada) : (this.pend[i] ? [this.pend[i].jornada] : []);
+    if (!sel.length || !this.puedeQuitar) return;
+    this.quitarSel = sel;
+    Hoja.abrir('<h3>' + (sel.length === 1 ? 'Quitar de pendientes' : 'Quitar ' + sel.length + ' días de pendientes') + '</h3>' +
+      '<p>' + (sel.length === 1 ? esc(diaBonito(sel[0])) + ' dejará' : 'Esos días dejarán') + ' de aparecer como pendiente' + (sel.length === 1 ? '' : 's') +
+      ' y no se le pedirá la revisión al conductor. Quedará anotado que lo quitaste tú.</p>' +
+      '<textarea id="rqMotivo" rows="2" maxlength="300" placeholder="Motivo (opcional)"></textarea>' +
+      '<div class="fila-botones"><button class="btn-linea" onclick="Hoja.cerrar()">Cancelar</button>' +
+      '<button class="btn-linea btn-solido" id="rqConfirmar" onclick="Revision.confirmarQuitar()">Quitar</button></div>');
+  },
+  confirmarQuitar: async function () {
+    const sel = this.quitarSel; if (!sel || !sel.length) return;
+    const b = $('rqConfirmar'); if (b) { if (b.disabled) return; b.disabled = true; }
+    const motivo = (($('rqMotivo') || {}).value || '').trim();
+    try { await api('/api/vehicle-checks/pendientes/quitar', { method: 'POST', body: { jornadas: sel, motivo } }); }
+    catch (e) { if (b) b.disabled = false; toast(e.message || 'No se pudo quitar'); return; }
+    this.quitarSel = null; Hoja.cerrar();
+    toast(sel.length === 1 ? 'Quitado de pendientes' : sel.length + ' días quitados de pendientes');
+    if (App.actual === 'revision' && this.modo === 'historial') this.abrirHistorial(); else this.refrescarIndicador();
   },
   ver: async function (id) {
     let r;
