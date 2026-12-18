@@ -2186,7 +2186,7 @@ const Revision = {
     h += '<div class="gtitulo">Revisiones</div>';
     if (!this.historial.length) h += '<div class="vacio"><div class="vt">Sin revisiones</div><div class="vs">No hay revisiones en este periodo.</div></div>';
     else h += this.historial.map((r) => '<div class="tarjeta" onclick="Revision.ver(\'' + esc(r.id) + '\')"><div class="cita-cab"><span class="cli-nombre">' + esc(diaBonito(r.jornada)) + '</span>' +
-      (r.hay_novedades ? '<span class="chip" style="background:rgba(255,61,113,.14);color:var(--rojo)">Novedades</span>' : '<span class="chip suave">Sin novedades</span>') + '</div>' +
+      (r.hay_novedades ? '<span class="chip est-alerta">Novedades</span>' : '<span class="chip suave">Sin novedades</span>') + '</div>' +
       '<div class="cli-linea">' + esc(r.conductor || '—') + (r.vehiculo ? ' · ' + esc(r.vehiculo) : '') + '</div>' +
       '<div class="tr-pie">' + (r.ruta_incompleta ? '<span class="chip suave">Ruta incompleta</span>' : '') + (r.version > 1 ? '<span class="chip suave">v' + r.version + '</span>' : '') + (r.fotos ? '<span class="chip suave">' + r.fotos + ' foto' + (r.fotos === 1 ? '' : 's') + '</span>' : '') + '</div></div>').join('');
     $('p-revision').innerHTML = h;
