@@ -50,10 +50,50 @@ function hoyYmd() {
   const f = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
   return f.format(new Date());
 }
-function sumarDias(y, n) {
-  const d = new Date(y + 'T12:00:00'); d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
+function sumarDias(y, n) {          // en UTC: sin desfases por la zona del teléfono
+  const p = String(y).split('-').map(Number);
+  return new Date(Date.UTC(p[0], p[1] - 1, p[2] + n)).toISOString().slice(0, 10);
 }
+
+// ── Calendario propio (reglas puras) ──────────────────────────
+// Sustituye al selector nativo de fecha, que no sigue el estilo de la app.
+// Semana de lunes a domingo; fechas como 'AAAA-MM-DD' (sin horas ni zonas).
+// <calendario>
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const DIAS_CORTOS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const dos = (n) => String(n).padStart(2, '0');
+
+// Las 6 semanas (42 días) que pinta el mes: arranca el lunes de la semana del día 1.
+function rejillaMes(anio, mes) {          // mes: 0-11
+  const primero = new Date(Date.UTC(anio, mes, 1));
+  const desde = (primero.getUTCDay() + 6) % 7;           // lunes = 0
+  const out = [];
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(Date.UTC(anio, mes, 1 - desde + i));
+    out.push({ ymd: d.getUTCFullYear() + '-' + dos(d.getUTCMonth() + 1) + '-' + dos(d.getUTCDate()), dia: d.getUTCDate(), delMes: d.getUTCMonth() === mes });
+  }
+  return out;
+}
+
+function enRango(y, min, max) { return !!y && (!min || y >= min) && (!max || y <= max); }
+
+// Mes anterior/siguiente como {anio, mes}.
+function moverMes(anio, mes, delta) {
+  const t = anio * 12 + mes + delta;
+  return { anio: Math.floor(t / 12), mes: ((t % 12) + 12) % 12 };
+}
+
+// Texto corto del botón de fecha: «Hoy · vie 18 dic», «Mañana · …», «lun 21 dic».
+function etiquetaDia(y, hoy) {
+  if (!y) return 'Elegir día';
+  const p = y.split('-').map(Number);
+  const d = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+  let t = DIAS_CORTOS[d.getUTCDay()] + ' ' + p[2] + ' ' + MESES[p[1] - 1].slice(0, 3);
+  if (hoy && p[0] !== Number(hoy.slice(0, 4))) t += ' ' + p[0];
+  const rel = !hoy ? '' : y === hoy ? 'Hoy' : y === sumarDias(hoy, 1) ? 'Mañana' : y === sumarDias(hoy, -1) ? 'Ayer' : '';
+  return rel ? rel + ' · ' + t : t;
+}
+// </calendario>
 
 let toastTimer = null;
 function toast(msg) {
@@ -94,8 +134,62 @@ async function apiRaw(ruta, opciones) {
 
 // ── Hoja de confirmación (un paso, para lo irreversible) ──────
 const Hoja = {
-  abrir: function (html) { $('hoja').innerHTML = html; $('velo').classList.add('on'); $('hoja').classList.add('on'); },
+  // `delCalendario`: solo el calendario lo pasa; cualquier otra hoja que se abra
+  // encima lo descarta, para que no quede a medias.
+  abrir: function (html, delCalendario) { if (!delCalendario) Calendario.op = null; $('hoja').innerHTML = html; $('velo').classList.add('on'); $('hoja').classList.add('on'); },
   cerrar: function () { $('velo').classList.remove('on'); $('hoja').classList.remove('on'); },
+  // Tocar el fondo: con el calendario abierto equivale a Cancelar (vuelve a la hoja de origen).
+  fondo: function () { if (Calendario.op) Calendario.cancelar(); else this.cerrar(); },
+};
+
+// Calendario en la hoja inferior. Calendario.abrir({ valor, min, max, titulo,
+// elegir(ymd), volver() }). `volver` (opcional) reabre la hoja de la que se vino
+// si se cancela; sin él, cancelar solo cierra.
+const Calendario = {
+  op: null, anio: 0, mes: 0,
+  abrir: function (op) {
+    this.op = op || {};
+    const base = this.op.valor || hoyYmd();
+    this.anio = Number(base.slice(0, 4)); this.mes = Number(base.slice(5, 7)) - 1;
+    this.pintar();
+  },
+  // Botón de fecha que abre el calendario (sustituye al selector nativo).
+  boton: function (valor, accion, clase) {
+    return '<button type="button" class="cal-campo' + (clase ? ' ' + clase : '') + '" onclick="' + accion + '">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>' +
+      '<span>' + esc(etiquetaDia(valor, hoyYmd())) + '</span></button>';
+  },
+  pintar: function () {
+    const o = this.op, hoy = hoyYmd();
+    const ant = moverMes(this.anio, this.mes, -1), sig = moverMes(this.anio, this.mes, 1);
+    const ultimoAnt = sumarDias(this.anio + '-' + dos(this.mes + 1) + '-01', -1);
+    const primeroSig = sig.anio + '-' + dos(sig.mes + 1) + '-01';
+    const puedeAnt = !o.min || ultimoAnt >= o.min, puedeSig = !o.max || primeroSig <= o.max;
+    let h = (o.titulo ? '<h3>' + esc(o.titulo) + '</h3>' : '') +
+      '<div class="cal-cab"><b>' + MESES[this.mes].charAt(0).toUpperCase() + MESES[this.mes].slice(1) + ' ' + this.anio + '</b>' +
+      '<button class="cal-flecha" aria-label="Mes anterior"' + (puedeAnt ? ' onclick="Calendario.mover(-1)"' : ' disabled') + '>‹</button>' +
+      '<button class="cal-flecha" aria-label="Mes siguiente"' + (puedeSig ? ' onclick="Calendario.mover(1)"' : ' disabled') + '>›</button></div>' +
+      '<div class="cal-rejilla">' + ['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((d) => '<span class="cal-sem">' + d + '</span>').join('') +
+      rejillaMes(this.anio, this.mes).map((c) => {
+        const ok = enRango(c.ymd, o.min, o.max);
+        const cls = 'cal-dia' + (c.delMes ? '' : ' fuera') + (c.ymd === o.valor ? ' sel' : '') + (c.ymd === hoy ? ' hoy' : '');
+        return '<button class="' + cls + '"' + (ok ? ' onclick="Calendario.elegir(\'' + c.ymd + '\')"' : ' disabled') + ' aria-label="' + esc(diaBonito(c.ymd)) + '">' + c.dia + '</button>';
+      }).join('') + '</div>' +
+      '<div class="fila-botones"><button class="btn-linea" onclick="Calendario.cancelar()">Cancelar</button>' +
+      (enRango(hoy, o.min, o.max) ? '<button class="btn-linea btn-solido" onclick="Calendario.elegir(\'' + hoy + '\')">Hoy</button>' : '') + '</div>';
+    Hoja.abrir(h, true);
+  },
+  mover: function (d) { const m = moverMes(this.anio, this.mes, d); this.anio = m.anio; this.mes = m.mes; this.pintar(); },
+  elegir: function (y) {
+    const o = this.op || {};
+    if (!enRango(y, o.min, o.max)) return;
+    Hoja.cerrar(); this.op = null;
+    if (o.elegir) o.elegir(y);
+  },
+  cancelar: function () {
+    const o = this.op || {}; this.op = null;
+    if (o.volver) o.volver(); else Hoja.cerrar();
+  },
 };
 
 // ── Notificaciones ────────────────────────────────────────────
@@ -617,7 +711,7 @@ const Citas = {
     const esHoy = this.fechaAgenda === hoyYmd();
     let h = '<div class="tr-fecha">' +
       '<button class="tr-nav" onclick="Citas.agDia(-1)" aria-label="Día anterior">‹</button>' +
-      '<input type="date" id="agFecha" value="' + esc(this.fechaAgenda) + '" onchange="Citas.agFecha(this.value)">' +
+      Calendario.boton(this.fechaAgenda, 'Citas.abrirCalendario()') +
       '<button class="tr-nav" onclick="Citas.agDia(1)" aria-label="Día siguiente">›</button>' +
       (esHoy ? '' : '<button class="tr-hoy" onclick="Citas.agHoy()">Hoy</button>') +
       '</div>';
@@ -642,6 +736,7 @@ const Citas = {
 
   agDia:   function (delta) { this.fechaAgenda = sumarDias(this.fechaAgenda, delta); this.cargarAgenda(); },
   agFecha: function (v) { if (v) { this.fechaAgenda = v; this.cargarAgenda(); } },
+  abrirCalendario: function () { Calendario.abrir({ valor: this.fechaAgenda, elegir: (v) => this.agFecha(v) }); },
   agHoy:   function () { this.fechaAgenda = hoyYmd(); this.cargarAgenda(); },
 
   // Detalle de una cita en una hoja (no pantalla completa).
@@ -958,7 +1053,7 @@ const Transporte = {
     // Selector de día: la ruta no es solo la de hoy.
     h += '<div class="tr-fecha">' +
       '<button class="tr-nav" onclick="Transporte.dia(-1)" aria-label="Día anterior">‹</button>' +
-      '<input type="date" id="trFecha" value="' + esc(this.fecha) + '" onchange="Transporte.irFecha(this.value)">' +
+      Calendario.boton(this.fecha, 'Transporte.abrirCalendario()') +
       '<button class="tr-nav" onclick="Transporte.dia(1)" aria-label="Día siguiente">›</button>' +
       (esHoy ? '' : '<button class="tr-hoy" onclick="Transporte.hoy()">Hoy</button>') +
       '</div>';
@@ -1016,6 +1111,8 @@ const Transporte = {
     if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.remove('atencion'); void el.offsetWidth; el.classList.add('atencion'); }
     toast('Primero cierra los traslados de días anteriores');
   },
+
+  abrirCalendario: function () { Calendario.abrir({ valor: this.fecha, elegir: (v) => this.irFecha(v) }); },
 
   // Si el servidor rechaza un cambio (paso saltado, cadena o días sin cerrar),
   // se explica y se recarga: la tarjeta pasa a mostrar el candado real.
@@ -1258,7 +1355,7 @@ const CierreTraslado = {
       h += '<div class="rev-et" style="margin-top:12px">Motivo</div><div class="cierre-motivos">' +
         motivos.map((m) => '<button class="cierre-motivo' + (s.motivo === m.clave ? ' on' : '') + '" onclick="CierreTraslado.motivo(\'' + m.clave + '\')"><b>' + esc(m.txt) + '</b><small>' + esc(m.efecto) + '</small></button>').join('') + '</div>';
       const m = MOTIVOS_NO_HECHO.find((x) => x.clave === s.motivo);
-      if (m && m.pideFecha) h += '<label class="aj-lab" for="ctFecha" style="margin-top:12px">Nuevo día del traslado</label><input class="aj-input" type="date" id="ctFecha" min="' + esc(sumarDias(hoyYmd(), 1)) + '" value="' + esc(s.fecha) + '" oninput="CierreTraslado.sel.fecha=this.value">';
+      if (m && m.pideFecha) h += '<div class="aj-lab" style="margin-top:12px">Nuevo día del traslado</div>' + Calendario.boton(s.fecha, 'CierreTraslado.elegirFecha()', 'cal-ancho');
       if (m) h += '<label class="aj-lab" for="ctNota" style="margin-top:12px">' + (m.pideNota ? 'Qué pasó (obligatorio)' : 'Nota (opcional)') + '</label><textarea id="ctNota" rows="2" oninput="CierreTraslado.sel.nota=this.value">' + esc(s.nota) + '</textarea>';
     }
     h += '<div class="fila-botones"><button class="btn-linea" onclick="Hoja.cerrar()">Ahora no</button>' +
@@ -1269,6 +1366,10 @@ const CierreTraslado = {
   elegir: function (r) { this.sel.resultado = r; this.pintar(); },
   marcarPaso: function (i) { if (i === this.sel.pasos) { this.sel.pasos++; this.pintar(); } },
   motivo: function (m) { this.sel.motivo = m; this.pintar(); },
+  elegirFecha: function () {
+    Calendario.abrir({ valor: this.sel.fecha, min: sumarDias(hoyYmd(), 1), titulo: 'Nuevo día del traslado',
+      elegir: (v) => { this.sel.fecha = v; this.pintar(); }, volver: () => this.pintar() });
+  },
   verEnRuta: function () {
     const el = $('tr-' + this.item.id); Hoja.cerrar();
     if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.remove('atencion'); void el.offsetWidth; el.classList.add('atencion'); }
@@ -1981,6 +2082,7 @@ const Revision = {
     }
     this.pintarConductor();
   },
+  abrirCalendario: function () { const hoy = hoyYmd(); Calendario.abrir({ valor: this.jornada, min: sumarDias(hoy, -7), max: hoy, titulo: 'Día de la revisión', elegir: (v) => this.cambiarJornada(v) }); },
   cambiarJornada: function (v) {
     if (!v || v > hoyYmd() || v < sumarDias(hoyYmd(), -7)) { toast('Elige un día de los últimos 7'); return; }
     this.jornada = v; this.form = null; this.editando = null; this.abiertas = {}; this.abrirConductor();
@@ -1991,7 +2093,7 @@ const Revision = {
     const f = this.jornada, est = this.estado;
     const item = (this.items || []).find((i) => i.jornada === f && i.estado !== 'borrador');
     const hoy = hoyYmd();
-    let h = '<div class="tr-fecha"><input type="date" value="' + esc(f) + '" min="' + esc(sumarDias(hoy, -7)) + '" max="' + esc(hoy) + '" onchange="Revision.cambiarJornada(this.value)"></div>';
+    let h = '<div class="tr-fecha">' + Calendario.boton(f, 'Revision.abrirCalendario()') + '</div>';
     if (this.esVolatil()) h += '<div class="rev-banner espera">Este dispositivo no permite guardar la revisión sin conexión de forma duradera. Envíala cuando tengas red.</div>';
     if (this.puedeLeer()) h += '<button class="btn-linea" style="width:100%;margin-bottom:12px" onclick="Revision.abrirHistorial()">‹ Volver al historial</button>';
 

@@ -323,8 +323,26 @@
   .tr-fecha { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
   .tr-nav { width: 44px; height: 44px; flex: 0 0 44px; border: 0; background: var(--surface); color: var(--ink); border-radius: 50%; font-size: 24px; font-weight: 500; line-height: 1; display: grid; place-items: center; padding-bottom: 3px; }
   .tr-nav:active { background: var(--surface-2); transform: scale(0.96); }
-  .tr-fecha input[type="date"] { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 2px solid transparent; background: var(--surface); color: var(--ink); border-radius: 999px; font: inherit; font-weight: 600; text-align: center; }
-  .tr-fecha input[type="date"]:focus { outline: none; border-color: var(--ink); }
+  /* ── Calendario propio: campo (píldora) y hoja con la rejilla del mes ── */
+  .cal-campo { flex: 1; min-width: 0; height: 44px; padding: 0 14px; border: 0; background: var(--surface); color: var(--ink); border-radius: 999px; font: inherit; font-size: 15px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+  .cal-campo span { overflow: hidden; text-overflow: ellipsis; }
+  .cal-campo svg { width: 18px; height: 18px; flex: 0 0 18px; stroke: currentColor; stroke-width: 2; fill: none; }
+  .cal-campo:active { background: var(--surface-2); }
+  .cal-campo.cal-ancho { width: 100%; justify-content: flex-start; border-radius: var(--r-btn); }
+  .cal-cab { display: flex; align-items: center; gap: 4px; margin: 4px 0 8px; }
+  .cal-cab b { flex: 1; font-size: 18px; line-height: 24px; font-weight: 700; }
+  .cal-flecha { width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 24px; line-height: 1; display: grid; place-items: center; padding-bottom: 3px; }
+  .cal-flecha:disabled { color: var(--faint); background: transparent; }
+  .cal-rejilla { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; margin-bottom: 12px; }
+  .cal-sem { text-align: center; font-size: 12px; line-height: 28px; font-weight: 600; color: var(--muted); }
+  .cal-dia { position: relative; justify-self: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: transparent; color: var(--ink); font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .cal-dia.fuera { color: var(--faint); }
+  .cal-dia:disabled { color: #C8C8C8; }
+  .cal-dia:not(:disabled):active { background: var(--surface); }
+  .cal-dia.hoy { font-weight: 700; }
+  .cal-dia.hoy::after { content: ''; position: absolute; left: 50%; bottom: 6px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--ink); }
+  .cal-dia.sel { background: var(--ink); color: #fff; font-weight: 700; }
+  .cal-dia.sel::after { background: #fff; }
   .tr-atajos { display: flex; gap: 6px; margin: 8px 0 4px; overflow-x: auto; scrollbar-width: none; }
   .tr-atajos::-webkit-scrollbar { display: none; }
   .tr-atajos .btn-linea { flex: 1 0 auto; min-height: 44px; padding: 0 14px; font-size: 14px; border-radius: 999px; }
@@ -582,10 +600,10 @@
     </div>
   </div>
 </div>
-<div class="velo" id="velo" onclick="Hoja.cerrar()"></div>
+<div class="velo" id="velo" onclick="Hoja.fondo()"></div>
 <div class="hoja" id="hoja"></div>
 
-<script src="app.js?v=16"></script>
+<script src="app.js?v=17"></script>
 <script>
   // PWA: registra el Service Worker (sw.js). Solo en contexto seguro (HTTPS o
   // localhost); en la app de Android, que carga por http desde la red local,
