@@ -604,11 +604,10 @@ const Citas = {
     return '<div class="tarjeta entrando" onclick="Citas.ver(\'' + c.id + '\')">' +
       '<div class="cita-cab"><span class="cli-nombre">' + esc(c.cliente || 'Sin nombre') + '</span>' +
         (c.transporte ? '<span class="chip suave">Transporte</span>' : '') + '</div>' +
-      (c.mascota ? '<div class="cita-serv">' + esc(c.mascota) + '</div>' : '') +
-      '<div class="cita-serv" style="margin-top:6px;color:var(--tinta)">' + esc(serv) + '</div>' +
+      '<div class="cita-serv">' + (c.mascota ? esc(c.mascota) + ' · ' : '') + '<b>' + esc(serv) + '</b></div>' +
       '<div class="cli-linea"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>' +
         esc(diaBonito(ymd(c.fecha))) + (c.hora ? ' · ' + esc(c.hora) : '') + '</div>' +
-      '<div class="fila-botones">' +
+      '<div class="fila-botones decidir">' +
         '<button class="btn-linea" data-rechazar="' + esc(c.id) + '">Rechazar</button>' +
         '<button class="btn-linea btn-solido" onclick="event.stopPropagation();Citas.aceptar(\'' + c.id + '\')">Aceptar</button>' +
       '</div></div>';
@@ -633,11 +632,12 @@ const Citas = {
 
   tarjetaAgenda: function (c) {
     const serv = (c.servicios && c.servicios.length ? c.servicios.join(' + ') : c.servicio) || 'Cita';
-    return '<div class="tarjeta" onclick="Citas.ver(\'' + c.id + '\')"><div class="cita-cab">' +
-      '<span class="cita-hora">' + esc(c.hora || 'Todo el día') + '</span>' +
-      (c.transporte ? '<span class="chip suave">Transporte</span>' : '') + '</div>' +
-      '<div class="cita-cliente">' + esc(c.cliente || 'Sin nombre') + (c.mascota ? ' · ' + esc(c.mascota) : '') + '</div>' +
-      '<div class="cita-serv">' + esc(serv) + '</div></div>';
+    // Fila compacta: hora a la izquierda, quién y qué servicio al centro.
+    return '<div class="tarjeta cita-fila" onclick="Citas.ver(\'' + idSeguro(c.id) + '\')">' +
+      '<span class="cita-hora">' + esc(c.hora || 'Día') + '</span>' +
+      '<div class="cita-cuerpo"><div class="cita-cliente">' + esc(c.cliente || 'Sin nombre') + (c.mascota ? ' · ' + esc(c.mascota) : '') + '</div>' +
+      '<div class="cita-serv">' + esc(serv) + '</div></div>' +
+      (c.transporte ? '<span class="chip suave">Transporte</span>' : '') + '</div>';
   },
 
   agDia:   function (delta) { this.fechaAgenda = sumarDias(this.fechaAgenda, delta); this.cargarAgenda(); },
@@ -1013,7 +1013,7 @@ const Transporte = {
   },
   irASinCerrar: function () {
     const el = $('trSinCerrar');
-    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.remove('llamar'); void el.offsetWidth; el.classList.add('llamar'); }
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.remove('atencion'); void el.offsetWidth; el.classList.add('atencion'); }
     toast('Primero cierra los traslados de días anteriores');
   },
 
@@ -1055,14 +1055,17 @@ const Transporte = {
     const lineaBloqueo = bloq
       ? '<div class="tr-bloqueo">' + candado + '<span>Primero: ' + esc(tipoTraslado(bloq.tipo).label) + ' · ' + esc(ESTADOS_TRASLADO_TXT[bloq.estado] || bloq.estado) + (bloq.fecha && bloq.fecha !== this.fecha ? ' · ' + esc(diaBonito(bloq.fecha)) : '') + '</span></div>'
       : '';
-    return '<div class="tarjeta" id="tr-' + esc(p.id) + '" onclick="Transporte.ver(\'' + idSeguro(p.id) + '\')"><div class="cita-cab">' +
-      '<span class="cli-nombre">' + (i + 1) + '. ' + esc(p.cliente) + (p.mascota ? ' · ' + esc(p.mascota) : '') + (p.raza ? ' · ' + esc(p.raza) : '') + '</span>' +
-      '<span class="chip ' + t.clase + '">' + esc(t.label) + '</span></div>' +
-      (p.telefono ? '<div class="cli-linea"><svg viewBox="0 0 24 24" stroke="currentColor" fill="none"><path d="M5 4h4l2 5-3 2a11 11 0 005 5l2-3 5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/></svg>' + esc(p.telefono) + '</div>' : '') +
-      (p.hora ? '<div class="cli-linea"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' + esc(p.hora) + (p.ventana ? ' · ' + esc(p.ventana) : '') + '</div>' : (p.ventana ? '<div class="cli-linea"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' + esc(p.ventana) + '</div>' : '')) +
-      (p.direccion ? '<div class="cli-linea"><svg viewBox="0 0 24 24"><path d="M12 21s7-6 7-11a7 7 0 10-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>' + esc(p.direccion) + '</div>' : '') +
-      lineaBloqueo +
-      '<div class="tr-pie">' + estadoChip + boton + '</div></div>';
+    // Compacta, estilo lista de viajes: quién, cuándo y dónde en dos líneas,
+    // tipo y estado en chips, y la acción a la derecha. Teléfono y raza, en el detalle.
+    const hora = p.hora ? p.hora + (p.ventana ? ' (' + p.ventana + ')' : '') : (p.ventana || '');
+    const meta = (hora ? '<b>' + esc(hora) + '</b>' : '') + (hora && p.direccion ? ' · ' : '') + esc(p.direccion || '');
+    return '<div class="tarjeta tr-card" id="tr-' + esc(p.id) + '" onclick="Transporte.ver(\'' + idSeguro(p.id) + '\')">' +
+      '<div class="tr-fila"><span class="tr-num">' + (i + 1) + '</span><div class="tr-cuerpo">' +
+        '<div class="tr-nom">' + esc(p.mascota || p.cliente || 'Sin nombre') + (p.mascota && p.cliente ? '<small> · ' + esc(p.cliente) + '</small>' : '') + '</div>' +
+        (meta ? '<div class="tr-meta">' + meta + '</div>' : '') +
+        '<div class="tr-chips"><span class="chip ' + t.clase + '">' + esc(t.label) + '</span>' + estadoChip + '</div>' +
+      '</div>' + boton + '</div>' +
+      lineaBloqueo + '</div>';
   },
 
   // Detalle completo de una parada en la Hoja. La acción contextual ya está
@@ -1268,7 +1271,7 @@ const CierreTraslado = {
   motivo: function (m) { this.sel.motivo = m; this.pintar(); },
   verEnRuta: function () {
     const el = $('tr-' + this.item.id); Hoja.cerrar();
-    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.remove('llamar'); void el.offsetWidth; el.classList.add('llamar'); }
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.remove('atencion'); void el.offsetWidth; el.classList.add('atencion'); }
   },
 
   confirmar: async function () {
