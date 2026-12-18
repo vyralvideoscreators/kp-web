@@ -150,7 +150,6 @@
   .seg .cuenta { background: var(--ink); color: #fff; border-radius: 999px; font-size: 12px; font-weight: 700; min-width: 20px; height: 20px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; }
   .seg button.on .cuenta { background: #fff; color: var(--ink); }
   .seg-hueco { height: 56px; }
-  .seg .seg-cal svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2; fill: none; margin-right: -2px; }
 
   .buscar {
     width: 100%; height: 44px; padding: 0 14px 0 44px; border: 2px solid transparent; border-radius: 999px;
@@ -187,32 +186,8 @@
   .btn-tinta { background: var(--ink); color: #fff; }
   .btn-tinta:active { background: #282828; }
 
-  /* KPIs */
-  .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 4px; }
-  .kpi { background: var(--surface); border-radius: var(--r-card); padding: 10px 12px; }
-  .kpi .lab { font-size: 14px; line-height: 20px; color: var(--ink-2); font-weight: 500; }
-  .kpi .num { font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -0.02em; margin-top: 4px; font-variant-numeric: tabular-nums; }
-  .kpi.destacado { background: var(--ink); }
-  .kpi.destacado .lab { color: #C6C6C6; }
-  .kpi.destacado .num { color: #fff; }
-
-  /* Gráfico */
+  /* Títulos de grupo */
   .gtitulo { font-size: 17px; line-height: 24px; font-weight: 700; letter-spacing: -0.01em; margin: 20px 0 8px; }
-  .barras { display: flex; align-items: flex-end; gap: 6px; height: 140px; padding: 12px 10px 10px; background: var(--surface); border-radius: var(--r-card); }
-  .barra-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; height: 100%; }
-  .barra-riel { width: 100%; flex: 1; display: flex; align-items: flex-end; }
-  .barra-fill { width: 100%; background: var(--ink); border-radius: 4px 4px 2px 2px; height: 0; transition: height .6s cubic-bezier(.2,.7,.3,1); min-height: 4px; }
-  .barra-col.hoy .barra-fill { background: var(--accent); }
-  .barra-lab { font-size: 10px; line-height: 12px; color: var(--muted); white-space: nowrap; }
-  .barra-col.hoy .barra-lab { color: var(--ink); font-weight: 700; }
-  /* Con muchos días, una etiqueta sí y otra no (contando desde la última) para que no se encimen. */
-  .barras:has(.barra-col:nth-child(8)) .barra-col:nth-last-child(even) .barra-lab { visibility: hidden; }
-
-  .lista-serv { display: flex; flex-direction: column; gap: 10px; }
-  .serv-fila .serv-cab { display: flex; justify-content: space-between; font-size: 14px; line-height: 20px; margin-bottom: 4px; }
-  .serv-fila .serv-cab b { font-weight: 600; font-variant-numeric: tabular-nums; }
-  .serv-riel { height: 6px; background: var(--surface); border-radius: 999px; overflow: hidden; }
-  .serv-riel span { display: block; height: 100%; background: var(--ink); border-radius: 999px; width: 0; transition: width .6s cubic-bezier(.2,.7,.3,1); }
 
   /* Vacíos y skeletons */
   .vacio { text-align: center; padding: 32px 24px; color: var(--muted); }
@@ -567,7 +542,6 @@
     <section class="pantalla activa" id="p-citas"></section>
     <section class="pantalla" id="p-clientes"></section>
     <section class="pantalla" id="p-transporte"></section>
-    <section class="pantalla" id="p-informes"></section>
     <section class="pantalla" id="p-ajustes"></section>
     <section class="pantalla" id="p-revision"></section>
   </main>
@@ -584,10 +558,6 @@
     <button data-sec="transporte" onclick="App.ir('transporte')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 16V7a1 1 0 011-1h10v10M14 9h4l3 3v4h-3"/><circle cx="7.5" cy="17" r="1.8"/><circle cx="17.5" cy="17" r="1.8"/></svg>
       Transporte<span class="badge" id="badgeTransporte"></span>
-    </button>
-    <button data-sec="informes" onclick="App.ir('informes')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 20V4M4 20h16M8 20v-6M13 20V9M18 20v-9"/></svg>
-      Informes
     </button>
   </nav>
 </div>
@@ -611,7 +581,7 @@
 <div class="velo" id="velo" onclick="Hoja.fondo()"></div>
 <div class="hoja" id="hoja"></div>
 
-<script src="app.js?v=21"></script>
+<script src="app.js?v=22"></script>
 <script>
   // PWA: registra el Service Worker (sw.js). Solo en contexto seguro (HTTPS o
   // localhost); en la app de Android, que carga por http desde la red local,

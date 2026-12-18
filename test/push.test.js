@@ -74,7 +74,7 @@ test('tocar la notificación: pantalla según el rol', () => {
   assert.equal(P.pantallaDePush('citas', 'owner'), 'citas');
   assert.equal(P.pantallaDePush('citas', 'driver'), 'transporte');
   assert.equal(P.pantallaDePush('transporte', 'driver'), 'transporte');
-  assert.equal(P.pantallaDePush('informes', 'owner'), null);
+  assert.equal(P.pantallaDePush('otra', 'owner'), null);
   assert.equal(P.pantallaDePush(undefined, 'owner'), null);
 });
 

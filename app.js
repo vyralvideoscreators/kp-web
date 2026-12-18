@@ -2,7 +2,7 @@
 // ══════════════════════════════════════════════════════════════
 // Kisses and Paws — app móvil del dueño (Capacitor/Android)
 // Consume la API existente de kissesandpaws. No modifica el backend.
-// 4 secciones: Citas, Clientes (directorio), Transporte, Informes.
+// 3 secciones: Citas, Clientes (directorio), Transporte.
 // ══════════════════════════════════════════════════════════════
 
 // El backend por defecto es el local. En un teléfono real se cambia por la IP
@@ -747,7 +747,7 @@ const Auth = {
     $('pantallaLogin').style.display = 'none';
     $('app').classList.add('on');
     // Rol driver (Fase 1): solo ve Transporte, Clientes y Ajustes en la
-    // navegación — Citas e Informes se ocultan. Las restricciones dentro de
+    // navegación — Citas se oculta. Las restricciones dentro de
     // Ajustes quedan para una fase aparte, todavía sin definir; aquí no se
     // toca nada de Ajustes.
     // La navegación se pinta según el rol ACTUAL, partiendo siempre de la nav
@@ -756,7 +756,7 @@ const Auth = {
     document.querySelectorAll('#nav button[data-sec]').forEach(b => { b.style.display = ''; });
     const esDriver = this.usuario && this.usuario.rol === 'driver';
     if (esDriver) {
-      ['citas', 'informes'].forEach(sec => {
+      ['citas'].forEach(sec => {
         const b = document.querySelector('#nav button[data-sec="' + sec + '"]');
         if (b) b.style.display = 'none';
       });
@@ -835,16 +835,17 @@ const Vivo = {
 // ══════════════════════════════════════════════════════════════
 const App = {
   actual: null,
-  titulos: { citas: 'Citas', clientes: 'Clientes', transporte: 'Transporte', informes: 'Informes', ajustes: 'Ajustes', revision: 'Revisión' },
+  titulos: { citas: 'Citas', clientes: 'Clientes', transporte: 'Transporte', ajustes: 'Ajustes', revision: 'Revisión' },
 
   ir: function (sec) {
+    if (!this.titulos[sec]) sec = 'citas';   // pantalla que ya no existe (p. ej. la antigua de Informes)
     this.actual = sec;
     $('tituloPantalla').textContent = this.titulos[sec];
     document.querySelectorAll('.pantalla').forEach(p => p.classList.toggle('activa', p.id === 'p-' + sec));
     document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.sec === sec));
     // La hamburguesa se marca cuando estamos en Ajustes (no es una pestaña del nav).
     $('btnAjustes').classList.toggle('on', sec === 'ajustes');
-    ({ citas: Citas, clientes: Clientes, transporte: Transporte, informes: Informes, ajustes: Ajustes, revision: Revision })[sec].abrir();
+    ({ citas: Citas, clientes: Clientes, transporte: Transporte, ajustes: Ajustes, revision: Revision })[sec].abrir();
   },
 };
 
@@ -1639,134 +1640,6 @@ const Incidencias = {
 };
 
 // ══════════════════════════════════════════════════════════════
-// 4 · INFORMES — solo lectura, con animación al cargar
-// ══════════════════════════════════════════════════════════════
-// Rango [from, to) que se pide a /api/reports. 'dia' es un día concreto
-// elegido en el calendario; semana empieza en lunes. Sin horas ni zonas.
-// <rango-informe>
-function rangoInforme(periodo, hoy, dia) {
-  if (periodo === 'dia' && dia) return { from: dia, to: sumarDias(dia, 1) };
-  if (periodo === 'semana') {
-    const p = hoy.split('-').map(Number);
-    const sem = new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay();   // 0 = domingo
-    return { from: sumarDias(hoy, sem === 0 ? -6 : 1 - sem), to: sumarDias(hoy, 1) };
-  }
-  if (periodo === 'mes') return { from: hoy.slice(0, 8) + '01', to: sumarDias(hoy, 1) };
-  return { from: hoy, to: sumarDias(hoy, 1) };
-}
-// </rango-informe>
-
-const Informes = {
-  periodo: 'hoy', dia: null, datos: null, cargado: false,
-
-  abrir: function () { if (!this.cargado) this.cargar(); else this.pintar(); },
-
-  rango: function () { return rangoInforme(this.periodo, hoyYmd(), this.dia); },
-
-  cargar: async function () {
-    this.cargado = true;
-    $('p-informes').innerHTML = '<div class="seg-hueco"></div><div class="kpis">' + skeletons(4).replace(/sk-tarjeta/g, 'sk-tarjeta" style="height:78px') + '</div>';
-    const r = this.rango(), pedido = (this.seq = (this.seq || 0) + 1);
-    let datos;
-    try { datos = await api('/api/reports?from=' + r.from + '&to=' + r.to); }
-    catch (e) { if (pedido !== this.seq) return; $('p-informes').innerHTML = '<div class="vacio"><div class="vt">No se pudo cargar</div><div class="vs">' + esc(e.message) + '</div></div>'; return; }
-    if (pedido !== this.seq) return;   // llegó tarde: ya se pidió otro periodo/día (flechas seguidas)
-    this.datos = datos;
-    this.pintar();
-  },
-
-  cambiar: function (p) { this.periodo = p; if (p !== 'dia') this.dia = null; this.cargar(); },
-
-  // Un día concreto: se elige en el calendario (hasta hoy) y luego se recorre con las flechas.
-  abrirCalendario: function () {
-    Calendario.abrir({ valor: this.dia || hoyYmd(), max: hoyYmd(), titulo: 'Ver un día', elegir: (v) => this.irDia(v) });
-  },
-  irDia: function (v) {
-    if (!v || v > hoyYmd()) return;
-    if (v === hoyYmd()) { this.dia = null; this.cambiar('hoy'); return; }
-    this.dia = v; this.cambiar('dia');
-  },
-  moverDia: function (n) { this.irDia(sumarDias(this.dia || hoyYmd(), n)); },
-
-  pintar: function () {
-    const d = this.datos;
-    const cal = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>';
-    let h = '<div class="seg">' +
-      ['hoy', 'semana', 'mes'].map(p => '<button class="' + (this.periodo === p ? 'on' : '') + '" onclick="Informes.cambiar(\'' + p + '\')">' + ({ hoy: 'Hoy', semana: 'Semana', mes: 'Mes' }[p]) + '</button>').join('') +
-      '<button class="seg-cal' + (this.periodo === 'dia' ? ' on' : '') + '" onclick="Informes.abrirCalendario()" aria-label="Elegir un día">' + cal + 'Día</button>' +
-      '</div>';
-    // Día concreto: flechas para recorrer días y la píldora para saltar a otro.
-    if (this.periodo === 'dia' && this.dia) h += '<div class="tr-fecha">' +
-      '<button class="tr-nav" onclick="Informes.moverDia(-1)" aria-label="Día anterior">‹</button>' +
-      Calendario.boton(this.dia, 'Informes.abrirCalendario()') +
-      '<button class="tr-nav" onclick="Informes.moverDia(1)" aria-label="Día siguiente">›</button></div>';
-
-    h += '<div class="kpis">' +
-      this.kpi('Cobrado', d.ingresos, true, 'destacado') +
-      this.kpi('Pendiente', d.pendiente, true) +
-      this.kpi('Clientes', d.clientes, false) +
-      this.kpi('Ticket promedio', d.ticketPromedio, true) +
-      '</div>';
-
-    // Con un solo día (Hoy o un día elegido) el gráfico sería una única barra: sobra.
-    if (this.periodo === 'semana' || this.periodo === 'mes') h += '<div class="gtitulo">Ingresos por día</div>' + this.grafico(d.porDia || []);
-
-    const serv = this.topServicios(d.detalle || []);
-    if (serv.length) {
-      h += '<div class="gtitulo">Servicios que más facturan</div><div class="lista-serv">' +
-        serv.map(s => {
-          const pct = Math.round(s.total / serv[0].total * 100);
-          return '<div class="serv-fila"><div class="serv-cab"><span>' + esc(s.nombre) + '</span><b>' + fmtDinero(s.total) + '</b></div>' +
-            '<div class="serv-riel"><span data-w="' + pct + '"></span></div></div>';
-        }).join('') + '</div>';
-    }
-
-    $('p-informes').innerHTML = h;
-    this.animar();
-  },
-
-  kpi: function (lab, val, dinero, clase) {
-    return '<div class="kpi ' + (clase || '') + '"><div class="lab">' + esc(lab) + '</div>' +
-      '<div class="num" data-num="' + Number(val || 0) + '" data-dinero="' + (dinero ? 1 : 0) + '">' + (dinero ? fmtDinero(0) : '0') + '</div></div>';
-  },
-
-  grafico: function (porDia) {
-    if (!porDia.length) return '<div class="vacio" style="padding:26px"><div class="vs">Sin ingresos en este periodo.</div></div>';
-    const hoy = hoyYmd();
-    const max = Math.max.apply(null, porDia.map(x => Number(x.total))) || 1;
-    const dias = porDia.slice(-14);
-    return '<div class="barras">' + dias.map(x => {
-      const pct = Math.round(Number(x.total) / max * 100);
-      const et = new Date(ymd(x.dia) + 'T12:00:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'numeric' });
-      return '<div class="barra-col' + (ymd(x.dia) === hoy ? ' hoy' : '') + '"><div class="barra-riel"><div class="barra-fill" data-h="' + pct + '"></div></div><div class="barra-lab">' + esc(et) + '</div></div>';
-    }).join('') + '</div>';
-  },
-
-  topServicios: function (detalle) {
-    const m = {};
-    detalle.forEach(d => { const s = d.servicio || 'Otro'; m[s] = (m[s] || 0) + Number(d.monto || 0); });
-    return Object.keys(m).map(k => ({ nombre: k, total: m[k] })).sort((a, b) => b.total - a.total).slice(0, 5);
-  },
-
-  animar: function () {
-    // Números que cuentan y barras que crecen: la sensación de "vivo".
-    document.querySelectorAll('#p-informes .num').forEach(el => {
-      const fin = Number(el.dataset.num), dinero = el.dataset.dinero === '1', ini = performance.now(), dur = 650;
-      const paso = t => {
-        const k = Math.min(1, (t - ini) / dur), e = 1 - Math.pow(1 - k, 3), v = fin * e;
-        el.textContent = dinero ? fmtDinero(v) : Math.round(v).toString();
-        if (k < 1) requestAnimationFrame(paso);
-      };
-      requestAnimationFrame(paso);
-    });
-    requestAnimationFrame(() => {
-      document.querySelectorAll('#p-informes .barra-fill').forEach(el => { el.style.height = el.dataset.h + '%'; });
-      document.querySelectorAll('#p-informes .serv-riel span').forEach(el => { el.style.width = el.dataset.w + '%'; });
-    });
-  },
-};
-
-// ══════════════════════════════════════════════════════════════
 // AJUSTES — cuenta, servidor y cerrar sesión (se abre con la hamburguesa)
 // ══════════════════════════════════════════════════════════════
 const Ajustes = {
@@ -1854,7 +1727,7 @@ const Ajustes = {
     try { if (Vivo.ws) Vivo.ws.close(); } catch (e) {}
     Vivo.conectar();
     // Que las pantallas vuelvan a pedir datos al nuevo servidor.
-    Citas.cargado = Clientes.cargado = Transporte.cargado = Informes.cargado = false;
+    Citas.cargado = Clientes.cargado = Transporte.cargado = false;
     toast('Servidor guardado');
   },
 
@@ -1883,7 +1756,7 @@ const Ajustes = {
     document.querySelectorAll('#nav button[data-sec]').forEach(b => { b.style.display = ''; });
     Avis.alCerrarSesion();
     Revision.alCerrarSesion();
-    Citas.cargado = Clientes.cargado = Transporte.cargado = Informes.cargado = false;
+    Citas.cargado = Clientes.cargado = Transporte.cargado = false;
     App.ir('citas');   // deja lista la primera pestaña para el próximo login
     Auth.mostrarLogin();
   },
