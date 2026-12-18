@@ -128,3 +128,9 @@ test('12 · el badge NO emite kp:aviso (no usa CustomEvent/window/dispatchEvent)
   await B.actualizar('2026-10-06');            // se ejecuta sin inyectar window → no lo usa
   assert.equal(el.on, true);
 });
+
+test('cadenas: un traslado resuelto sin entregar (cancelado por la cadena) no enciende el badge', () => {
+  const { hay } = crearBadge({});
+  assert.equal(hay({ paradas: [{ estado: 'entregado' }, { estado: 'pendiente', resolucion: { resultado: 'cancelado_por_cadena' } }] }), false);
+  assert.equal(hay({ paradas: [{ estado: 'pendiente', resolucion: null }] }), true);
+});

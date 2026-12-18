@@ -807,6 +807,93 @@ function textoAvisoSms(sms) {
 
 const ESTADOS_TRASLADO_TXT = { pendiente: 'Pendiente', en_camino: 'En camino', recogida: 'Recogida', entregado: 'Entregado' };
 
+// <cadena-traslados>
+// Los traslados de una misma mascota forman una CADENA (contrato en
+// pruebas/CONTRATO-cadenas.md). El servidor manda en cada parada `bloqueo` (el
+// traslado anterior de su cadena que sigue abierto) y `resolucion` (cómo se
+// cerró uno que se quedó sin terminar), y aparte `sinCerrar` (abiertos de días
+// anteriores). Aquí solo hay reglas puras: qué falta, qué se puede elegir y
+// qué se manda. La autoridad es el servidor; esto solo guía al conductor.
+const PASOS_TRASLADO = ['pendiente', 'en_camino', 'recogida', 'entregado'];
+
+// Lo que se le pide confirmar a quien cierra un traslado que se quedó a medias,
+// en orden y sin saltos: los pasos que faltan desde el estado actual.
+function pasosQueFaltan(estado) {
+  const i = PASOS_TRASLADO.indexOf(estado);
+  return PASOS_TRASLADO.slice((i === -1 ? 0 : i) + 1);
+}
+
+// Abierto: ni entregado, ni cerrado con una resolución.
+function trasladoAbierto(p) {
+  return !!p && p.estado !== 'entregado' && !p.resolucion;
+}
+
+// Los motivos de "No se pudo hacer". `soloVuelta`: solo tienen sentido si el
+// traslado devuelve la mascota a casa. `pideFecha` / `pideNota`: datos obligatorios.
+const MOTIVOS_NO_HECHO = [
+  { clave: 'cliente_ausente',   txt: 'El cliente no estaba',          efecto: 'Se cancela este traslado y los siguientes de esta mascota.' },
+  { clave: 'cliente_cancelo',   txt: 'El cliente canceló',            efecto: 'Se cancela este traslado y los siguientes de esta mascota.' },
+  { clave: 'recogido_en_local', txt: 'El cliente la recogió en el local', efecto: 'Queda como entregado por el cliente.', soloVuelta: true },
+  { clave: 'se_queda',          txt: 'La mascota se queda más días',  efecto: 'El traslado pasa al día que elijas.', soloVuelta: true, pideFecha: true },
+  { clave: 'otro',              txt: 'Otro motivo',                   efecto: 'Se cancela solo este traslado.', pideNota: true },
+];
+function motivosPara(tipo) {
+  const vuelta = /_casa$/.test(String(tipo || ''));
+  return MOTIVOS_NO_HECHO.filter((m) => vuelta || !m.soloVuelta);
+}
+
+// El cuerpo de POST /api/transport/:id/resolver, o un error para mostrar.
+// `hoy` = AAAA-MM-DD del negocio (la fecha nueva de "se queda" debe ser posterior).
+function cuerpoResolucion(sel, hoy) {
+  if (!sel || !sel.resultado) return { error: 'Elige qué pasó' };
+  if (sel.resultado === 'hecho') {
+    if (!sel.pasosOk) return { error: 'Confirma cada paso' };
+    return { cuerpo: { resultado: 'hecho' } };
+  }
+  const m = MOTIVOS_NO_HECHO.find((x) => x.clave === sel.motivo);
+  if (!m) return { error: 'Elige un motivo' };
+  const c = { resultado: 'no_hecho', motivo: m.clave };
+  if (m.pideFecha) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(sel.fecha || '') || !(sel.fecha > hoy)) return { error: 'Elige una fecha a partir de mañana' };
+    c.fecha = sel.fecha;
+  }
+  const nota = String(sel.nota || '').trim();
+  if (m.pideNota && !nota) return { error: 'Escribe qué pasó' };
+  if (nota) c.nota = nota;
+  return { cuerpo: c };
+}
+
+// El texto corto de una resolución, para la tarjeta y el historial.
+function textoResolucion(r) {
+  if (!r) return '';
+  if (r.resultado === 'hecho') return r.tarde ? 'Cerrado tarde' : 'Hecho';
+  if (r.resultado === 'cancelado_por_cadena') return 'Cancelado';
+  const m = MOTIVOS_NO_HECHO.find((x) => x.clave === r.motivo);
+  return m ? m.txt : 'No se hizo';
+}
+
+// Los abiertos de una ruta (para no dejar cerrar el día con traslados a medias).
+function trasladosAbiertos(datos) {
+  return ((datos && datos.paradas) || []).filter(trasladoAbierto);
+}
+
+// ¿El servidor ya aplica las cadenas? Solo el backend nuevo manda `sinCerrar`
+// (aunque sea vacío). Con el backend anterior nada de esto se activa: sin
+// /resolver, bloquear la revisión dejaría al conductor sin salida.
+let cadenasActivas = false;
+function hablaCadenas(datos) {
+  if (datos && Array.isArray(datos.sinCerrar)) cadenasActivas = true;
+  return !!datos && Array.isArray(datos.sinCerrar);
+}
+
+// Id apto para ir dentro de un onclick="…('id')": esc() no basta ahí, porque
+// el navegador decodifica &#39; antes de ejecutar el JS del atributo.
+function idSeguro(id) {
+  const t = String(id == null ? '' : id);
+  return /^[\w-]+$/.test(t) ? t : '';
+}
+// </cadena-traslados>
+
 // ── Badge de Transporte (FASE 3) ──────────────────────────────
 // Punto rojo en el icono de Transporte de la nav inferior. Es un ESTADO, NO un
 // evento: refleja si en el día que mira Transporte quedan trayectos sin culminar.
@@ -822,7 +909,7 @@ function hayTransportePendiente(datos) {
   if (!datos) return false;
   const r = datos.resumen;
   if (r && typeof r.total === 'number') return (r.total - (r.entregado || 0)) > 0;
-  return (datos.paradas || []).some(p => p.estado !== 'entregado' && p.estado !== 'cancelled');
+  return (datos.paradas || []).some(p => p.estado !== 'entregado' && p.estado !== 'cancelled' && !p.resolucion);
 }
 
 function pintarBadgeTransporte(hay) {
@@ -854,7 +941,7 @@ const Transporte = {
 
   cargar: async function () {
     $('p-transporte').innerHTML = skeletons(4);
-    try { this.datos = await api('/api/transport?date=' + this.fecha); }
+    try { this.datos = await api('/api/transport?date=' + this.fecha); hablaCadenas(this.datos); }
     catch (e) { $('p-transporte').innerHTML = '<div class="vacio"><div class="vt">No se pudo cargar</div><div class="vs">' + esc(e.message) + '</div></div>'; return; }
     this.pintar();
     // El estado del badge sale del dato que ya trajimos (no se vuelve a pedir).
@@ -875,6 +962,10 @@ const Transporte = {
       '<button class="tr-nav" onclick="Transporte.dia(1)" aria-label="Día siguiente">›</button>' +
       (esHoy ? '' : '<button class="tr-hoy" onclick="Transporte.hoy()">Hoy</button>') +
       '</div>';
+
+    // Traslados de días anteriores que se quedaron abiertos: hasta cerrarlos no
+    // se puede empezar ninguno nuevo (lo aplica el servidor; aquí se explica).
+    h += this.htmlSinCerrar();
 
     // Revisión diaria del vehículo (todos los roles; el contenido depende del rol)
     h += Revision.tarjetaHtml(this.fecha);
@@ -903,9 +994,32 @@ const Transporte = {
     } else {
       h += paradas.map((p, i) => this.tarjetaParada(p, i)).join('');
     }
+    // Historial de incidencias: solo para quien supervisa (no hace falta actuar).
+    if (Revision.puedeLeer() && hablaCadenas(this.datos)) h += '<button class="btn-linea tr-incid" onclick="Incidencias.abrir()">Incidencias de transporte</button>';
     $('p-transporte').innerHTML = h;
     Revision.refrescarIndicador();   // repinta la tarjeta con el estado real del día
   },
+
+  htmlSinCerrar: function () {
+    const l = (this.datos && this.datos.sinCerrar) || [];
+    if (!l.length) return '';
+    return '<div class="tarjeta tr-sincerrar" id="trSinCerrar">' +
+      '<div class="rt-t">' + (l.length === 1 ? '1 traslado sin cerrar' : l.length + ' traslados sin cerrar') + '</div>' +
+      '<div class="rt-s">Son de días anteriores. Ciérralos para poder empezar la ruta.</div>' +
+      l.map((x) => '<button class="tr-sc-fila" onclick="CierreTraslado.abrir(\'' + idSeguro(x.id) + '\')">' +
+        '<span><b>' + esc(x.mascota || x.cliente || 'Sin nombre') + '</b> · ' + esc(tipoTraslado(x.tipo).label) +
+        '<small>' + esc(diaBonito(x.fecha)) + ' · ' + esc(ESTADOS_TRASLADO_TXT[x.estado] || x.estado) + '</small></span><i>›</i></button>').join('') +
+      '</div>';
+  },
+  irASinCerrar: function () {
+    const el = $('trSinCerrar');
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.remove('llamar'); void el.offsetWidth; el.classList.add('llamar'); }
+    toast('Primero cierra los traslados de días anteriores');
+  },
+
+  // Si el servidor rechaza un cambio (paso saltado, cadena o días sin cerrar),
+  // se explica y se recarga: la tarjeta pasa a mostrar el candado real.
+  errorDeCambio: async function (e) { toast(e.message); await this.cargar(); },
 
   // La única acción contextual que corresponde al estado actual de la parada
   // (misma consigna que el backend: pendiente→Ir, en_camino→Recogida,
@@ -925,17 +1039,30 @@ const Transporte = {
     const t = tipoTraslado(p.tipo || p.dir);
     const estadoKey = ESTADOS_TRASLADO_TXT[p.estado] ? p.estado : 'pendiente';
     const estadoTxt = ESTADOS_TRASLADO_TXT[estadoKey];
-    const accion = this.accionDe(p);
-    return '<div class="tarjeta" onclick="Transporte.ver(\'' + p.id + '\')"><div class="cita-cab">' +
+    const accion = p.resolucion ? null : this.accionDe(p);
+    // Bloqueos (los decide el servidor; aquí solo se explican): el traslado
+    // anterior de la misma mascota sigue abierto, o quedan abiertos de días anteriores.
+    const bloq = p.bloqueo || null;
+    const porViejos = !bloq && p.estado === 'pendiente' && ((this.datos && this.datos.sinCerrar) || []).length > 0;
+    const candado = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>';
+    let boton = '';
+    if (accion && bloq) boton = '<button class="btn-linea tr-accion tr-bloq" onclick="event.stopPropagation();CierreTraslado.abrirBloqueo(\'' + idSeguro(p.id) + '\')">' + candado + 'Bloqueado</button>';
+    else if (accion && porViejos) boton = '<button class="btn-linea tr-accion tr-bloq" onclick="event.stopPropagation();Transporte.irASinCerrar()">' + candado + 'Bloqueado</button>';
+    else if (accion) boton = '<button class="btn-linea btn-solido tr-accion" onclick="event.stopPropagation();' + accion.fn + '">' + accion.txt + '</button>';
+    const estadoChip = p.resolucion
+      ? '<span class="chip ' + (p.resolucion.resultado === 'hecho' ? 'est-entregado' : 'est-alerta') + '">' + esc(textoResolucion(p.resolucion)) + '</span>'
+      : '<span class="chip est-' + estadoKey + '">' + estadoTxt + '</span>';
+    const lineaBloqueo = bloq
+      ? '<div class="tr-bloqueo">' + candado + '<span>Primero: ' + esc(tipoTraslado(bloq.tipo).label) + ' · ' + esc(ESTADOS_TRASLADO_TXT[bloq.estado] || bloq.estado) + (bloq.fecha && bloq.fecha !== this.fecha ? ' · ' + esc(diaBonito(bloq.fecha)) : '') + '</span></div>'
+      : '';
+    return '<div class="tarjeta" id="tr-' + esc(p.id) + '" onclick="Transporte.ver(\'' + idSeguro(p.id) + '\')"><div class="cita-cab">' +
       '<span class="cli-nombre">' + (i + 1) + '. ' + esc(p.cliente) + (p.mascota ? ' · ' + esc(p.mascota) : '') + (p.raza ? ' · ' + esc(p.raza) : '') + '</span>' +
       '<span class="chip ' + t.clase + '">' + esc(t.label) + '</span></div>' +
       (p.telefono ? '<div class="cli-linea"><svg viewBox="0 0 24 24" stroke="currentColor" fill="none"><path d="M5 4h4l2 5-3 2a11 11 0 005 5l2-3 5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/></svg>' + esc(p.telefono) + '</div>' : '') +
       (p.hora ? '<div class="cli-linea"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' + esc(p.hora) + (p.ventana ? ' · ' + esc(p.ventana) : '') + '</div>' : (p.ventana ? '<div class="cli-linea"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' + esc(p.ventana) + '</div>' : '')) +
       (p.direccion ? '<div class="cli-linea"><svg viewBox="0 0 24 24"><path d="M12 21s7-6 7-11a7 7 0 10-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>' + esc(p.direccion) + '</div>' : '') +
-      '<div class="tr-pie">' +
-        '<span class="chip est-' + estadoKey + '">' + estadoTxt + '</span>' +
-        (accion ? '<button class="btn-linea btn-solido tr-accion" onclick="event.stopPropagation();' + accion.fn + '">' + accion.txt + '</button>' : '') +
-      '</div></div>';
+      lineaBloqueo +
+      '<div class="tr-pie">' + estadoChip + boton + '</div></div>';
   },
 
   // Detalle completo de una parada en la Hoja. La acción contextual ya está
@@ -973,7 +1100,7 @@ const Transporte = {
     const p = (this.datos && this.datos.paradas || []).find(x => x.id === id);
     let respuesta = null;
     try { respuesta = await api('/api/transport/' + id, { method: 'PATCH', body: { estado: 'en_camino' } }); }
-    catch (e) { toast(e.message); return; }
+    catch (e) { await this.errorDeCambio(e); return; }
     const avisoSms = textoAvisoSms(respuesta && respuesta.sms);
     if (avisoSms) toast(avisoSms);
     if (p && p.direccion) {
@@ -987,7 +1114,7 @@ const Transporte = {
   // en_camino → recogida: el conductor ya tiene a la mascota. No abre Maps.
   marcarRecogida: async function (id) {
     try { await api('/api/transport/' + id, { method: 'PATCH', body: { estado: 'recogida' } }); }
-    catch (e) { toast(e.message); return; }
+    catch (e) { await this.errorDeCambio(e); return; }
     Hoja.cerrar();
     await this.cargar();
   },
@@ -995,7 +1122,7 @@ const Transporte = {
   // recogida → entregado: estado final. No abre Maps.
   marcarEntregado: async function (id) {
     try { await api('/api/transport/' + id, { method: 'PATCH', body: { estado: 'entregado' } }); }
-    catch (e) { toast(e.message); return; }
+    catch (e) { await this.errorDeCambio(e); return; }
     Hoja.cerrar();
     await this.cargar();
   },
@@ -1057,6 +1184,123 @@ const Transporte = {
         lim.extend(r[0].geometry.location); this.mapa.fitBounds(lim);
       });
     });
+  },
+};
+
+// ══════════════════════════════════════════════════════════════
+// Cerrar un traslado que se quedó sin terminar (cadenas de traslados)
+// ══════════════════════════════════════════════════════════════
+// Solo dos salidas, y ninguna se salta nada: "Sí se hizo" obliga a confirmar
+// cada paso que faltaba, en orden; "No se pudo hacer" obliga a dar un motivo,
+// y el servidor decide qué pasa con el resto de la cadena. No envía SMS.
+const CierreTraslado = {
+  item: null, sel: null, contexto: '', despues: null,
+
+  // Busca el traslado en lo que ya hay cargado (ruta del día, días anteriores
+  // o una lista que se registre aparte, como la de la revisión del vehículo).
+  extra: [],
+  registrar: function (lista) { this.extra = lista || []; },
+  buscar: function (id) {
+    const d = Transporte.datos || {};
+    return (d.paradas || []).concat(d.sinCerrar || [], this.extra).find((x) => x.id === id) || null;
+  },
+
+  abrir: function (id, contexto, despues) {
+    const it = this.buscar(id);
+    if (!it) { toast('No se encontró ese traslado'); return; }
+    this.item = it; this.contexto = contexto || ''; this.despues = despues || null;
+    this.sel = { resultado: null, pasos: 0, motivo: null, fecha: '', nota: '' };
+    this.pintar();
+  },
+
+  // Desde una tarjeta con candado: se abre el traslado que la bloquea.
+  abrirBloqueo: function (paradaId) {
+    const p = this.buscar(paradaId);
+    if (!p || !p.bloqueo) return;
+    const b = p.bloqueo;
+    if (!this.buscar(b.id)) this.extra = this.extra.concat([Object.assign({ cliente: p.cliente, mascota: p.mascota }, b)]);
+    this.abrir(b.id, 'Antes de «' + tipoTraslado(p.tipo).label + '» de ' + (p.mascota || p.cliente || 'esta mascota') + ', cierra su traslado anterior.');
+  },
+
+  // Etiqueta de cada paso, con los sitios reales del traslado.
+  etiquetaPaso: function (paso, it) {
+    const N = { local: 'el local', boarding: 'el hospedaje', vet: 'el veterinario', casa: 'casa del cliente' };
+    const par = String(it.tipo || 'casa_local').split('_');
+    const quien = it.mascota || 'la mascota';
+    if (paso === 'en_camino') return 'Fui a buscar a ' + quien + ' a ' + (N[par[0]] || par[0]);
+    if (paso === 'recogida') return 'Recogí a ' + quien;
+    return 'Dejé a ' + quien + ' en ' + (N[par[1]] || par[1]);
+  },
+
+  pintar: function () {
+    const it = this.item, s = this.sel;
+    let h = '<h3>Cierra el traslado de ' + esc(it.mascota || it.cliente || 'la mascota') + '</h3>' +
+      '<p>' + esc(tipoTraslado(it.tipo).label) + (it.fecha ? ' · ' + esc(diaBonito(it.fecha)) : '') + ' · ahora: <b>' + esc(ESTADOS_TRASLADO_TXT[it.estado] || it.estado) + '</b></p>';
+    if (this.contexto) h += '<div class="rev-banner espera">' + esc(this.contexto) + '</div>';
+    if (App.actual === 'transporte' && $('tr-' + it.id)) h += '<button class="btn-linea cierre-ver" onclick="CierreTraslado.verEnRuta()">Ver ese traslado en la ruta</button>';
+    h += '<div class="rev-et">¿Qué pasó con este traslado?</div><div class="rev-op">' +
+      '<button class="rev-chip' + (s.resultado === 'hecho' ? ' on' : '') + '" onclick="CierreTraslado.elegir(\'hecho\')">Sí se hizo</button>' +
+      '<button class="rev-chip' + (s.resultado === 'no_hecho' ? ' on' : '') + '" onclick="CierreTraslado.elegir(\'no_hecho\')">No se pudo hacer</button></div>';
+
+    if (s.resultado === 'hecho') {
+      const faltan = pasosQueFaltan(it.estado);
+      h += '<div class="aj-hint" style="margin:12px 0 8px">Confirma cada paso, en orden:</div><div class="cierre-pasos">' +
+        faltan.map((paso, i) => {
+          const hecho = i < s.pasos, activo = i === s.pasos;
+          return '<button class="cierre-paso' + (hecho ? ' ok' : '') + '"' + (activo ? ' onclick="CierreTraslado.marcarPaso(' + i + ')"' : ' disabled') + '>' +
+            '<span class="cierre-check"></span><span>' + esc(this.etiquetaPaso(paso, it)) + '</span></button>';
+        }).join('') + '</div>';
+    } else if (s.resultado === 'no_hecho') {
+      const motivos = motivosPara(it.tipo);
+      h += '<div class="rev-et" style="margin-top:12px">Motivo</div><div class="cierre-motivos">' +
+        motivos.map((m) => '<button class="cierre-motivo' + (s.motivo === m.clave ? ' on' : '') + '" onclick="CierreTraslado.motivo(\'' + m.clave + '\')"><b>' + esc(m.txt) + '</b><small>' + esc(m.efecto) + '</small></button>').join('') + '</div>';
+      const m = MOTIVOS_NO_HECHO.find((x) => x.clave === s.motivo);
+      if (m && m.pideFecha) h += '<label class="aj-lab" for="ctFecha" style="margin-top:12px">Nuevo día del traslado</label><input class="aj-input" type="date" id="ctFecha" min="' + esc(sumarDias(hoyYmd(), 1)) + '" value="' + esc(s.fecha) + '" oninput="CierreTraslado.sel.fecha=this.value">';
+      if (m) h += '<label class="aj-lab" for="ctNota" style="margin-top:12px">' + (m.pideNota ? 'Qué pasó (obligatorio)' : 'Nota (opcional)') + '</label><textarea id="ctNota" rows="2" oninput="CierreTraslado.sel.nota=this.value">' + esc(s.nota) + '</textarea>';
+    }
+    h += '<div class="fila-botones"><button class="btn-linea" onclick="Hoja.cerrar()">Ahora no</button>' +
+      '<button class="btn-linea btn-solido" id="ctConfirmar" onclick="CierreTraslado.confirmar()">Cerrar traslado</button></div>';
+    Hoja.abrir(h);
+  },
+
+  elegir: function (r) { this.sel.resultado = r; this.pintar(); },
+  marcarPaso: function (i) { if (i === this.sel.pasos) { this.sel.pasos++; this.pintar(); } },
+  motivo: function (m) { this.sel.motivo = m; this.pintar(); },
+  verEnRuta: function () {
+    const el = $('tr-' + this.item.id); Hoja.cerrar();
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.remove('llamar'); void el.offsetWidth; el.classList.add('llamar'); }
+  },
+
+  confirmar: async function () {
+    const it = this.item, s = this.sel;
+    const r = cuerpoResolucion(Object.assign({}, s, { pasosOk: s.pasos >= pasosQueFaltan(it.estado).length }), hoyYmd());
+    if (r.error) { toast(r.error); return; }
+    const b = $('ctConfirmar'); if (b) { b.disabled = true; b.textContent = 'Cerrando…'; }
+    try { await api('/api/transport/' + encodeURIComponent(it.id) + '/resolver', { method: 'POST', body: r.cuerpo }); }
+    catch (e) { toast(e.message); if (b) { b.disabled = false; b.textContent = 'Cerrar traslado'; } return; }
+    Hoja.cerrar();
+    toast('Traslado cerrado');
+    const despues = this.despues; this.despues = null;
+    if (App.actual === 'transporte') await Transporte.cargar(); else actualizarBadgeTransporte(Transporte.fecha);
+    if (despues) despues();
+  },
+};
+
+// Historial de incidencias de transporte (propietario y personal). Solo lectura:
+// el conductor ya resolvió cada caso; aquí se consulta qué pasó.
+const Incidencias = {
+  abrir: async function () {
+    Hoja.abrir('<h3>Incidencias de transporte</h3><p>Últimos 30 días</p>' + skeletons(3));
+    let l = [];
+    try { l = (await api('/api/transport/incidencias?from=' + sumarDias(hoyYmd(), -30))).incidencias || []; }
+    catch (e) { Hoja.abrir('<h3>Incidencias de transporte</h3><div class="vacio"><div class="vt">No se pudo cargar</div><div class="vs">' + esc(e.message) + '</div></div><button class="btn-linea" style="width:100%" onclick="Hoja.cerrar()">Cerrar</button>'); return; }
+    let h = '<h3>Incidencias de transporte</h3><p>Últimos 30 días. Las resolvió el conductor; no tienes que hacer nada.</p>';
+    if (!l.length) h += '<div class="vacio"><div class="vt">Sin incidencias</div><div class="vs">Todos los traslados se cerraron a tiempo.</div></div>';
+    else h += '<div class="det">' + l.map((x) => '<div class="det-fila inc-fila"><span><b>' + esc(x.mascota || x.cliente || '—') + '</b> · ' + esc(tipoTraslado(x.tipo).label) +
+      '<small>' + esc(diaBonito(x.fecha)) + (x.por ? ' · ' + esc(x.por) : '') + (x.nota ? ' · ' + esc(x.nota) : '') + '</small></span>' +
+      '<b class="chip ' + (x.resultado === 'hecho' ? 'est-en_camino' : 'est-alerta') + '">' + esc(textoResolucion(x)) + '</b></div>').join('') + '</div>';
+    h += '<button class="btn-linea" style="width:100%" onclick="Hoja.cerrar()">Cerrar</button>';
+    Hoja.abrir(h);
   },
 };
 
@@ -1775,7 +2019,7 @@ const Revision = {
     if (est && est.jornada === f && est.requerida === false && !(this.form && this.form.__tocado)) {
       h += '<div class="rev-banner suave">No hay transportes ese día: la revisión no es obligatoria, pero puedes registrarla.</div>';
     } else if (est && est.requerida && !est.lista) {
-      h += '<div class="rev-banner suave">La ruta de ese día aún no está terminada (' + est.terminales + ' de ' + est.paradas + '). Puedes enviar la revisión indicando el motivo si quedó incompleta.</div>';
+      h += '<div class="rev-banner suave">La ruta de ese día aún no está terminada (' + est.terminales + ' de ' + est.paradas + '). ' + (cadenasActivas ? 'Para enviar la revisión, termina cada traslado o ciérralo con un motivo.' : 'Puedes enviar la revisión indicando el motivo si quedó incompleta.') + '</div>';
     } else if (this.errorEstado && !est) {
       h += '<div class="rev-banner espera">Sin conexión con el servidor: puedes rellenar la revisión y quedará pendiente de envío.</div>';
     }
@@ -2061,11 +2305,32 @@ const Revision = {
   quitarFoto: function (i) { this.form.fotos.splice(i, 1); const c = $('revFotos'); if (c) c.innerHTML = this.htmlFotos(); this.actualizarPildoras(); this.guardarBorradorDiferido(); },
 
   // ── Envío ──
+  // Antes de enviar, los traslados de la jornada deben estar terminados o
+  // cerrados con un motivo. Si los hay, se listan y cada uno abre su cierre;
+  // al cerrar uno se vuelve a intentar el envío. Sin red no se puede comprobar:
+  // la revisión se encola igual y el servidor la rechaza si quedó algo abierto.
+  hayTrasladosAbiertos: async function () {
+    let d;
+    try { d = await api('/api/transport?date=' + this.jornada); } catch (e) { return false; }
+    if (!hablaCadenas(d)) return false;   // backend anterior: no hay forma de cerrarlos
+    const abiertos = trasladosAbiertos(d).map((p) => Object.assign({ fecha: this.jornada }, p));
+    if (!abiertos.length) return false;
+    CierreTraslado.registrar(abiertos);
+    Hoja.abrir('<h3>Antes, cierra los traslados del día</h3>' +
+      '<p>La revisión del vehículo se envía cuando cada traslado de este día está terminado o cerrado con un motivo.</p>' +
+      '<div class="tarjeta tr-sincerrar">' + abiertos.map((x) => '<button class="tr-sc-fila" onclick="CierreTraslado.abrir(\'' + idSeguro(x.id) + '\', null, () => Revision.enviar())">' +
+        '<span><b>' + esc(x.mascota || x.cliente || 'Sin nombre') + '</b> · ' + esc(tipoTraslado(x.tipo).label) +
+        '<small>' + esc(ESTADOS_TRASLADO_TXT[x.estado] || x.estado) + '</small></span><i>›</i></button>').join('') + '</div>' +
+      '<button class="btn-linea" style="width:100%" onclick="Hoja.cerrar()">Ahora no</button>');
+    return true;
+  },
   enviar: async function () {
     if (this.enviando) return;
     const err = revValidarLocal(this.form);
     if (err) { toast(err); this.mostrarPrimeraIncompleta(); return; }
     this.enviando = true;          // también cubre la ventana de confirmación: un segundo toque no abre otra
+    // El día se cierra completo: con traslados abiertos no se envía la revisión.
+    if (await this.hayTrasladosAbiertos()) { this.enviando = false; return; }
     let ok = false;
     try { ok = await this.confirmarEnvio(false); } finally { if (!ok) this.enviando = false; }
     if (!ok) { this.guardarBorradorDiferido(); return; }     // "Revisar": el autoguardado pendiente no se pierde

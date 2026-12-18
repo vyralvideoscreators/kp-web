@@ -44,6 +44,8 @@ function irReal(d) {
   const yo = {
     datos: { paradas: [{ id: 'p1', direccion: 'Calle 1' }] },
     async cargar() { cargas++; },
+    // Igual que Transporte.errorDeCambio: explica el error y recarga (la tarjeta muestra el candado real).
+    async errorDeCambio(e) { toasts.push(e.message); await this.cargar(); },
     ir: new Function('api', 'toast', 'textoAvisoSms', 'window', 'Hoja', 'URLSearchParams',
       'return async function (id) {' + app.slice(app.indexOf('{', ini) + 1, fin) + '\n};')(
       d.api, (m) => toasts.push(m), textoAvisoSms, { open: (u) => abiertos.push(u) }, { cerrar() { cerrada++; } }, URLSearchParams),
@@ -70,12 +72,16 @@ test('sin sms en la respuesta, «Ir» se comporta exactamente como antes', async
   assert.deepEqual(cuenta(), { cerrada: 1, cargas: 1 });
 });
 
-test('si el cambio de estado falla: su error de siempre, sin aviso ni mapa', async () => {
+test('si el cambio de estado falla: su error, sin aviso ni mapa, y recarga la ruta', async () => {
   const { yo, toasts, abiertos, cuenta } = irReal({ api: async () => { throw new Error('Sin conexión'); } });
   await yo.ir('p1');
   assert.deepEqual(toasts, ['Sin conexión']);
   assert.equal(abiertos.length, 0);
-  assert.deepEqual(cuenta(), { cerrada: 0, cargas: 0 });
+  assert.deepEqual(cuenta(), { cerrada: 0, cargas: 1 });
+});
+
+test('errorDeCambio de la app: explica y recarga', () => {
+  assert.match(app, /errorDeCambio: async function \(e\) \{ toast\(e\.message\); await this\.cargar\(\); \}/);
 });
 
 test('los botones no cambian y «Recogida» y «Entregado» siguen sin leer sms', () => {

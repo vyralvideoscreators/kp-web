@@ -430,6 +430,42 @@
   .rev-modal-btns { display: flex; gap: 8px; }
   .rev-modal-btns .btn-linea { flex: 1; min-height: 48px; font-size: 16px; }
 
+  /* ── Cadenas de traslados: candado, días sin cerrar, cierre e incidencias ── */
+  .tr-bloq { background: var(--surface); color: var(--ink-2); gap: 6px; }
+  .tr-bloq svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2; fill: none; }
+  .tr-bloqueo { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 12px; border-radius: var(--r-btn); background: var(--warn-bg); color: var(--pend-tx); font-size: 14px; line-height: 20px; font-weight: 500; }
+  .tr-bloqueo svg { width: 16px; height: 16px; flex: 0 0 16px; stroke: currentColor; stroke-width: 2; fill: none; }
+  .tr-sincerrar { background: var(--rojo-bg); border-color: transparent; padding: 16px 16px 8px; }
+  .tr-sincerrar .rt-t { font-weight: 700; font-size: 16px; line-height: 20px; color: var(--rojo); }
+  .tr-sincerrar .rt-s { font-size: 14px; line-height: 20px; color: var(--ink-2); margin: 2px 0 8px; }
+  .hoja .tr-sincerrar { padding: 4px 16px; margin-bottom: 16px; }
+  .tr-sc-fila { width: 100%; min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border: 0; border-top: 1px solid rgba(222,17,53,0.14); background: transparent; color: var(--ink); text-align: left; font-size: 15px; line-height: 20px; }
+  .tr-sc-fila:first-of-type { border-top: 0; }
+  .tr-sincerrar .rt-s + .tr-sc-fila { border-top: 1px solid rgba(222,17,53,0.14); }
+  .tr-sc-fila small { display: block; color: var(--ink-2); font-size: 13px; }
+  .tr-sc-fila i { font-style: normal; font-size: 22px; color: var(--ink); }
+  .tr-incid { width: 100%; margin-top: 8px; }
+  .llamar { animation: llamar .9s ease 2; }
+  @keyframes llamar { 50% { box-shadow: 0 0 0 4px var(--warn); } }
+
+  .cierre-ver { width: 100%; margin-bottom: 16px; }
+  .cierre-pasos, .cierre-motivos { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+  .cierre-paso { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; border: 2px solid var(--surface-2); border-radius: var(--r-card); background: var(--bg); color: var(--ink); font-size: 15px; line-height: 20px; font-weight: 500; text-align: left; }
+  .cierre-paso:disabled { color: var(--faint); cursor: default; }
+  .cierre-paso:not(:disabled):not(.ok) { border-color: var(--ink); }
+  .cierre-paso.ok { background: var(--ok-bg); border-color: transparent; color: var(--ink); }
+  .cierre-check { width: 24px; height: 24px; flex: 0 0 24px; border-radius: 50%; border: 2px solid currentColor; display: grid; place-items: center; }
+  .cierre-paso.ok .cierre-check { background: var(--ok); border-color: var(--ok); }
+  .cierre-paso.ok .cierre-check::after { content: ''; width: 6px; height: 11px; border: solid #fff; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+  .cierre-motivo { display: flex; flex-direction: column; gap: 2px; min-height: 56px; padding: 10px 14px; border: 2px solid transparent; border-radius: var(--r-card); background: var(--surface); color: var(--ink); text-align: left; }
+  .cierre-motivo b { font-size: 15px; line-height: 20px; font-weight: 600; }
+  .cierre-motivo small { font-size: 13px; line-height: 18px; color: var(--ink-2); }
+  .cierre-motivo.on { background: var(--bg); border-color: var(--ink); }
+  .inc-fila { align-items: center; }
+  .inc-fila > span { flex: 1 1 auto; min-width: 0; color: var(--ink) !important; }
+  .inc-fila small { display: block; color: var(--ink-2); font-size: 13px; }
+  .inc-fila > b.chip { flex: 0 1 auto; max-width: 48%; white-space: normal; text-align: center; font-size: 12px; }
+
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -529,7 +565,7 @@
 <div class="velo" id="velo" onclick="Hoja.cerrar()"></div>
 <div class="hoja" id="hoja"></div>
 
-<script src="app.js?v=14"></script>
+<script src="app.js?v=15"></script>
 <script>
   // PWA: registra el Service Worker (sw.js). Solo en contexto seguro (HTTPS o
   // localhost); en la app de Android, que carga por http desde la red local,
