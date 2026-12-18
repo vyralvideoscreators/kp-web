@@ -12,7 +12,7 @@ const app = leer('app.js'), sw = leer('sw.js');
 const bloque = (src, a, b) => { const i = src.indexOf(a), f = src.indexOf(b); assert.ok(i !== -1 && f > i, 'falta ' + a); return src.slice(i, f); };
 
 const P = new Function('atob', 'btoa', bloque(app, '// <push>', '// </push>') +
-  '\n;return { b64urlABytes, bytesAB64url, diagnosticoPush, tiposPush, pantallaDePush };')(
+  '\n;return { b64urlABytes, bytesAB64url, diagnosticoPush, tiposPush, pantallaDePush, pasoPush, numeroIcono };')(
   (s) => Buffer.from(s, 'base64').toString('binary'), (s) => Buffer.from(s, 'binary').toString('base64'));
 const datosNotificacion = new Function(bloque(sw, '// <sw-push>', '// </sw-push>') + '\n;return datosNotificacion;')();
 
@@ -32,6 +32,36 @@ test('diagnóstico: iPhone sin instalar, sin soporte, bloqueadas y todo bien', (
   assert.match(P.diagnosticoPush({ ios: false, instalada: false, soporta: true, permiso: 'denied' }), /permisos del navegador/);
   assert.equal(P.diagnosticoPush({ ios: true, instalada: true, soporta: true, permiso: 'default' }), null);
   assert.equal(P.diagnosticoPush({ ios: false, instalada: false, soporta: true, permiso: 'granted' }), null);
+});
+
+test('diagnóstico: iPhone instalado sin push = iOS anterior a 16.4', () => {
+  assert.match(P.diagnosticoPush({ ios: true, instalada: true, soporta: false, permiso: 'no' }), /iOS 16\.4/);
+});
+
+test('guía al entrar: instalar en iPhone, activar, o nada', () => {
+  const base = { servidor: true, algunaActiva: false, descartadaHasta: 0, ahora: 1000 };
+  const safari = { ios: true, instalada: false, soporta: false, permiso: 'no' };
+  const instalada = { ios: true, instalada: true, soporta: true, permiso: 'default' };
+  assert.equal(P.pasoPush(safari, base), 'instalar');
+  assert.equal(P.pasoPush(instalada, base), 'activar');
+  assert.equal(P.pasoPush({ ios: false, instalada: false, soporta: true, permiso: 'default' }, base), 'activar');
+  assert.equal(P.pasoPush(instalada, Object.assign({}, base, { servidor: false })), null, 'sin backend de push no se ofrece nada');
+  assert.equal(P.pasoPush(instalada, Object.assign({}, base, { algunaActiva: true })), null);
+  assert.equal(P.pasoPush(instalada, Object.assign({}, base, { descartadaHasta: 5000 })), null, '«Ahora no» reciente');
+  assert.equal(P.pasoPush(instalada, Object.assign({}, base, { descartadaHasta: 500 })), 'activar', 'el descarte caduca');
+  assert.equal(P.pasoPush(Object.assign({}, instalada, { permiso: 'denied' }), base), null, 'bloqueadas: se explica en Ajustes, no se insiste');
+  assert.equal(P.pasoPush(Object.assign({}, instalada, { permiso: 'granted' }), base), 'activar', 'otro usuario en un teléfono que ya dio permiso');
+});
+
+test('número del icono: entero entre 0 y 99', () => {
+  assert.equal(P.numeroIcono(3), 3);
+  assert.equal(P.numeroIcono(0), 0);
+  assert.equal(P.numeroIcono(-2), 0);
+  assert.equal(P.numeroIcono('7'), 7);
+  assert.equal(P.numeroIcono(2.9), 2);
+  assert.equal(P.numeroIcono(500), 99);
+  assert.equal(P.numeroIcono(undefined), 0);
+  assert.equal(P.numeroIcono(NaN), 0);
 });
 
 test('tipos: el conductor nunca pide avisos de citas', () => {
@@ -54,6 +84,17 @@ test('service worker: muestra el aviso del servidor', () => {
   assert.equal(n.opciones.body, 'Toca para revisarla');
   assert.equal(n.opciones.tag, 'citas');
   assert.deepEqual(n.opciones.data, { pantalla: 'citas' });
+});
+
+test('service worker: contador del icono solo si viene y es válido', () => {
+  assert.equal(datosNotificacion(JSON.stringify({ contador: 4 })).contador, 4);
+  assert.equal(datosNotificacion(JSON.stringify({ contador: 0 })).contador, 0);
+  assert.equal(datosNotificacion(JSON.stringify({ contador: 300 })).contador, 99);
+  assert.equal(datosNotificacion(JSON.stringify({ contador: 'x' })).contador, null);
+  assert.equal(datosNotificacion(JSON.stringify({ contador: -1 })).contador, null);
+  assert.equal(datosNotificacion(JSON.stringify({})).contador, null);
+  assert.equal(datosNotificacion(JSON.stringify({ contador: null })).contador, null, 'null no borra el número');
+  assert.equal(datosNotificacion(JSON.stringify({ contador: '' })).contador, null);
 });
 
 test('service worker: un aviso vacío o roto igual se muestra (iOS lo exige)', () => {

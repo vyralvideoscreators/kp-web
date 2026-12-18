@@ -404,7 +404,7 @@ function bytesAB64url(buf) {
 // Por qué este teléfono no puede recibir push (texto para el usuario), o null si puede.
 function diagnosticoPush(e) {
   if (e.ios && !e.instalada) return 'En iPhone, añade primero la app a la pantalla de inicio (Compartir → Añadir a pantalla de inicio) y ábrela desde ese icono.';
-  if (!e.soporta) return 'Este teléfono o navegador no admite notificaciones.';
+  if (!e.soporta) return e.ios ? 'Actualiza el iPhone a iOS 16.4 o posterior para recibir avisos.' : 'Este teléfono o navegador no admite notificaciones.';
   if (e.permiso === 'denied') return e.ios
     ? 'Las notificaciones están bloqueadas. Actívalas en Ajustes del iPhone → Notificaciones → Kisses and Paws.'
     : 'Las notificaciones están bloqueadas. Actívalas en los permisos del navegador para este sitio.';
@@ -414,6 +414,25 @@ function diagnosticoPush(e) {
 // Qué tipos pide este usuario al servidor (el conductor no recibe citas).
 function tiposPush(prefs, rol) {
   return { citas: !!prefs.citas && rol !== 'driver', traslados: !!prefs.traslados };
+}
+
+// Qué guía mostrar al entrar, o null. Solo si el servidor ya envía avisos, si
+// no los tiene activados y si no la descartó hace poco.
+//  'instalar': iPhone en Safari → explicar cómo añadirla a la pantalla de inicio.
+//  'activar' : ya se puede → ofrecer activarlos con un toque (el permiso exige un toque).
+function pasoPush(e, o) {
+  if (!o.servidor || o.algunaActiva) return null;
+  if (o.descartadaHasta && o.ahora < o.descartadaHasta) return null;
+  if (e.ios && !e.instalada) return 'instalar';
+  // 'granted' sin avisos activos: p. ej. otra persona entra en un iPhone ya con permiso.
+  if (e.soporta && (e.permiso === 'default' || e.permiso === 'granted')) return 'activar';
+  return null;
+}
+
+// Número del icono de la app (iPhone instalada, Android, escritorio): entero >= 0.
+function numeroIcono(n) {
+  const v = Math.floor(Number(n));
+  return Number.isFinite(v) && v > 0 ? Math.min(v, 99) : 0;
 }
 
 // A qué pantalla lleva tocar una notificación, respetando el rol.
@@ -503,16 +522,78 @@ const Push = {
   },
 
   // Al entrar: si ya tenía avisos activados y permiso, renueva la suscripción en
-  // silencio (el servicio de push puede cambiarla). Sin permiso, no pregunta nada.
-  alIniciar: function () {
-    if (!(Avis.activa('citas') || Avis.activa('traslados'))) return;
-    if (this.diagnostico() || Notification.permission !== 'granted') return;
-    this.sincronizar().catch(() => {});
+  // silencio (el servicio de push puede cambiarla). Si no, y el servidor ya los
+  // admite, ofrece la guía (instalar en iPhone o activar con un toque).
+  alIniciar: async function () {
+    // Las preferencias solo cuentan con permiso: las de la versión anterior (avisos
+    // dentro de la app) pueden estar encendidas en un iPhone que nunca dio permiso.
+    const activa = (Avis.activa('citas') || Avis.activa('traslados')) && !this.diagnostico() && Notification.permission === 'granted';
+    if (activa) { this.sincronizar().catch(() => {}); return; }
+    try {
+      const c = await apiRaw('/api/push/clave');
+      if (c.code === 404) this.servidor = false;            // el backend aún no lo tiene
+      else if (c.code === 200 && c.body && c.body.clave) this.servidor = true;
+      else return;                                          // error pasajero: no concluir nada
+    } catch (e) { return; }
+    let hasta = 0; try { hasta = Number(localStorage.getItem('kp_push_guia_hasta')) || 0; } catch (e) {}
+    const paso = pasoPush(this.entorno(), { servidor: this.servidor, algunaActiva: false, descartadaHasta: hasta, ahora: Date.now() });
+    const hojaAbierta = $('hoja') && $('hoja').classList.contains('on');   // no tapar lo que esté haciendo
+    if (paso && Auth.usuario && !hojaAbierta) this.guia(paso);
+  },
+
+  guia: function (paso) {
+    const compartir = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>';
+    const mas = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/></svg>';
+    if (paso === 'instalar') {
+      Hoja.abrir('<h3>Recibe los avisos en tu iPhone</h3>' +
+        '<p>Para que te lleguen las citas y los traslados aunque la app esté cerrada, añádela a la pantalla de inicio:</p>' +
+        '<ol class="guia-pasos">' +
+          '<li><span class="guia-ico">' + compartir + '</span><span>Toca <b>Compartir</b> en la barra de Safari.</span></li>' +
+          '<li><span class="guia-ico">' + mas + '</span><span>Elige <b>Añadir a pantalla de inicio</b> y pulsa <b>Añadir</b>.</span></li>' +
+          '<li><span class="guia-ico guia-app">K</span><span>Abre <b>Kisses &amp; Paws</b> desde el icono nuevo y activa los avisos.</span></li>' +
+        '</ol>' +
+        '<div class="fila-botones"><button class="btn-linea btn-solido" style="flex:1" onclick="Push.descartarGuia(1)">Entendido</button></div>');
+      return;
+    }
+    Hoja.abrir('<h3>¿Activar los avisos?</h3>' +
+      '<p>' + (this.rol() === 'driver' ? 'Te avisamos en el teléfono cuando haya un traslado nuevo' : 'Te avisamos en el teléfono cuando entre una cita por aprobar o un traslado nuevo') + ', aunque la app esté cerrada. Puedes cambiarlo en Ajustes.</p>' +
+      '<div class="fila-botones"><button class="btn-linea" onclick="Push.descartarGuia(7)">Ahora no</button>' +
+      '<button class="btn-linea btn-solido" onclick="Push.activarTodo()">Activar avisos</button></div>');
+  },
+  descartarGuia: function (dias) {
+    try { localStorage.setItem('kp_push_guia_hasta', String(Date.now() + dias * 864e5)); } catch (e) {}
+    Hoja.cerrar();
+  },
+
+  // Botón de la guía: pide permiso desde este toque y activa los tipos de su rol.
+  activarTodo: async function () {
+    const diag = this.diagnostico();
+    if (diag) { Hoja.cerrar(); toast(diag); return; }
+    let p = Notification.permission;
+    if (p === 'default') { try { p = await Notification.requestPermission(); } catch (e) {} }
+    Hoja.cerrar();
+    if (p !== 'granted') { this.descartarGuia(7); toast('Sin permiso no se pueden mostrar avisos. Puedes activarlos en Ajustes.'); return; }
+    if (this.rol() !== 'driver') Avis.guardar('citas', true);
+    Avis.guardar('traslados', true);
+    const r = await this.sincronizar();
+    if (!r.ok) { Avis.guardar('citas', false); Avis.guardar('traslados', false); toast(r.motivo); return; }
+    toast('Avisos activados');
+    if (App.actual === 'ajustes') Ajustes.abrir();
+  },
+
+  // Número sobre el icono de la app (citas por aprobar). Donde no existe, nada.
+  numero: function (n) {
+    try {
+      if (typeof navigator === 'undefined' || !navigator.setAppBadge) return;
+      const v = numeroIcono(n);
+      (v ? navigator.setAppBadge(v) : navigator.clearAppBadge()).catch(() => {});
+    } catch (e) {}
   },
 
   // Al salir: que este teléfono no siga recibiendo avisos de la cuenta, y que
   // quien entre después no herede las preferencias (tendrá que activarlas él).
   alCerrarSesion: function () {
+    this.numero(0);
     return this.baja().catch(() => {}).then(() => { Avis.guardar('citas', false); Avis.guardar('traslados', false); });
   },
 
@@ -820,6 +901,7 @@ const Citas = {
   contarPendientes: function () {
     const n = this.pendientes().length;
     const b = $('badgeCitas'); b.textContent = n; b.classList.toggle('on', n > 0);
+    Push.numero(n);   // el mismo número sobre el icono de la app
   },
 
   pintar: function () {

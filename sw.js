@@ -74,7 +74,9 @@ function datosNotificacion(texto) {
   let d = {};
   try { d = JSON.parse(texto || '{}') || {}; } catch (e) { d = {}; }
   const pantalla = d.pantalla === 'citas' || d.pantalla === 'transporte' ? d.pantalla : '';
+  const n = d.contador == null || d.contador === '' ? NaN : Math.floor(Number(d.contador));
   return {
+    contador: Number.isFinite(n) && n >= 0 ? Math.min(n, 99) : null,   // número del icono, si viene
     titulo: String(d.titulo || 'Kisses and Paws').slice(0, 80),
     opciones: {
       body: String(d.cuerpo || 'Tienes un aviso nuevo').slice(0, 160),
@@ -88,9 +90,19 @@ function datosNotificacion(texto) {
 }
 // </sw-push>
 
+// Número sobre el icono (iPhone instalada / Android): solo si el servidor lo manda.
+async function ponerNumero(c) {
+  try {
+    const nav = self.navigator;
+    if (c === null || !nav || !nav.setAppBadge || !nav.clearAppBadge) return;
+    await (c ? nav.setAppBadge(c) : nav.clearAppBadge());
+  } catch (e) {}
+}
+
 self.addEventListener('push', event => {
   const n = datosNotificacion(event.data ? event.data.text() : '');
-  event.waitUntil(self.registration.showNotification(n.titulo, n.opciones));
+  // La notificación va primero y siempre: el número del icono nunca puede impedirla.
+  event.waitUntil(Promise.all([self.registration.showNotification(n.titulo, n.opciones), ponerNumero(n.contador)]));
 });
 
 self.addEventListener('notificationclick', event => {
