@@ -209,22 +209,11 @@ const Avis = {
   VENTANA_MS: 90 * 24 * 60 * 60 * 1000,    // poda del seen-set (90 días)
   DEBOUNCE_SYNC_MS: 400,                   // agrupa señales de ciclo de vida cercanas
 
-  // ── Preferencias/permiso de notificación. Se conservan para fases futuras
-  //    (FASE 4 presentación, FASE 8 push); la DETECCIÓN no depende de ellas,
+  // ── Preferencias de notificación: las usa Push para saber qué avisos pide
+  //    al servidor. La DETECCIÓN in-app no depende de ellas,
   //    solo del rol. ──
   activa:  function (tipo) { try { return localStorage.getItem('kp_notif_' + tipo) === '1'; } catch (e) { return false; } },
   guardar: function (tipo, on) { try { on ? localStorage.setItem('kp_notif_' + tipo, '1') : localStorage.removeItem('kp_notif_' + tipo); } catch (e) {} },
-  permiso: function () { return (typeof Notification !== 'undefined') ? Notification.permission : 'no'; },
-  alternar: async function (tipo, on) {
-    if (on) {
-      if (typeof Notification === 'undefined') { toast('Este dispositivo no soporta notificaciones'); return false; }
-      let p = Notification.permission;
-      if (p === 'default') { try { p = await Notification.requestPermission(); } catch (e) {} }
-      if (p !== 'granted') { toast('Permiso de notificaciones denegado'); return false; }
-    }
-    this.guardar(tipo, on);
-    return true;
-  },
 
   // ── Identidad de cada evento (cerrada en FASE 1.B). ──
   idAprobada:  function (c) { return 'appt-confirmed:' + c.id + ':' + (c.confirmadaEl || ''); },
@@ -387,6 +376,159 @@ const Avis = {
 };
 // </avis>
 
+// ── Notificaciones push (llegan con la app cerrada) ───────────
+// Avis/AvisosUI solo avisan DENTRO de la app abierta. Para que el aviso salte en
+// el teléfono con la app cerrada o la pantalla bloqueada hace falta Web Push:
+// el servidor manda el aviso al servicio de push (Apple/Google) y el service
+// worker lo muestra. Aquí solo se SUSCRIBE el teléfono y se le dice al servidor
+// qué tipos quiere; quién y cuándo se envía lo decide el backend
+// (contrato: pruebas/CONTRATO-push.md). En iPhone solo funciona con la app
+// añadida a la pantalla de inicio (iOS 16.4 o posterior).
+// <push>
+// Clave pública VAPID (base64url) → bytes para pushManager.subscribe.
+function b64urlABytes(s) {
+  const b64 = String(s || '').replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s || '').length + 3) % 4);
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function bytesAB64url(buf) {
+  if (!buf) return '';
+  const u = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < u.length; i++) bin += String.fromCharCode(u[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+// Por qué este teléfono no puede recibir push (texto para el usuario), o null si puede.
+function diagnosticoPush(e) {
+  if (e.ios && !e.instalada) return 'En iPhone, añade primero la app a la pantalla de inicio (Compartir → Añadir a pantalla de inicio) y ábrela desde ese icono.';
+  if (!e.soporta) return 'Este teléfono o navegador no admite notificaciones.';
+  if (e.permiso === 'denied') return e.ios
+    ? 'Las notificaciones están bloqueadas. Actívalas en Ajustes del iPhone → Notificaciones → Kisses and Paws.'
+    : 'Las notificaciones están bloqueadas. Actívalas en los permisos del navegador para este sitio.';
+  return null;
+}
+
+// Qué tipos pide este usuario al servidor (el conductor no recibe citas).
+function tiposPush(prefs, rol) {
+  return { citas: !!prefs.citas && rol !== 'driver', traslados: !!prefs.traslados };
+}
+
+// A qué pantalla lleva tocar una notificación, respetando el rol.
+function pantallaDePush(pantalla, rol) {
+  if (pantalla === 'transporte') return 'transporte';
+  if (pantalla === 'citas') return rol === 'driver' ? 'transporte' : 'citas';
+  return null;
+}
+// </push>
+
+const Push = {
+  servidor: null,     // null = sin comprobar · false = el backend aún no admite push
+
+  entorno: function () {
+    const n = typeof navigator !== 'undefined' ? navigator : {};
+    const ua = n.userAgent || '';
+    const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && n.maxTouchPoints > 1);
+    const instalada = n.standalone === true || (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches);
+    return {
+      ios, instalada,
+      soporta: 'serviceWorker' in n && typeof PushManager !== 'undefined' && typeof Notification !== 'undefined' && !!window.isSecureContext,
+      permiso: typeof Notification !== 'undefined' ? Notification.permission : 'no',
+    };
+  },
+  diagnostico: function () { return diagnosticoPush(this.entorno()); },
+  rol: function () { return (Auth.usuario && Auth.usuario.rol) || ''; },
+
+  registro: function () {
+    return Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error('El service worker no está listo')), 6000))]);
+  },
+
+  // Interruptor de Ajustes. Pide permiso (tiene que ser desde el toque), guarda
+  // la preferencia y la sincroniza con el servidor. Devuelve si quedó como se pidió.
+  cambiar: async function (tipo, on) {
+    if (on) {
+      const diag = this.diagnostico();
+      if (diag) { toast(diag); return false; }
+      let p = Notification.permission;
+      if (p === 'default') { try { p = await Notification.requestPermission(); } catch (e) {} }
+      if (p !== 'granted') { toast('Sin permiso, el teléfono no puede mostrar avisos'); return false; }
+    }
+    const antes = Avis.activa(tipo);
+    Avis.guardar(tipo, on);
+    const r = await this.sincronizar();
+    if (!r.ok) { Avis.guardar(tipo, antes); toast(r.motivo); return false; }
+    return true;
+  },
+
+  // Deja el servidor al día con las preferencias: alta (o renovación) si hay
+  // algún tipo activo, baja si no queda ninguno.
+  sincronizar: async function () {
+    const tipos = tiposPush({ citas: Avis.activa('citas'), traslados: Avis.activa('traslados') }, this.rol());
+    try {
+      if (!tipos.citas && !tipos.traslados) { await this.baja(); return { ok: true }; }
+      if (this.diagnostico()) return { ok: false, motivo: this.diagnostico() };
+      const c = await apiRaw('/api/push/clave');
+      if (c.code === 404) { this.servidor = false; return { ok: false, motivo: 'El servidor todavía no envía notificaciones. Se podrán activar en cuanto esté listo.' }; }
+      if (c.code !== 200 || !c.body.clave) return { ok: false, motivo: 'No se pudieron activar las notificaciones' };
+      this.servidor = true;
+      const reg = await this.registro();
+      let sub = await reg.pushManager.getSubscription();
+      // Si el servidor cambió de clave, la suscripción vieja ya no le sirve.
+      if (sub && sub.options && sub.options.applicationServerKey && bytesAB64url(sub.options.applicationServerKey) !== c.body.clave) {
+        await sub.unsubscribe().catch(() => {}); sub = null;
+      }
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlABytes(c.body.clave) });
+      await api('/api/push/suscripcion', { method: 'PUT', body: { suscripcion: sub.toJSON(), tipos } });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, motivo: 'No se pudieron activar las notificaciones: ' + (e && e.message || 'error') };
+    }
+  },
+
+  // Este teléfono deja de recibir avisos (preferencias apagadas o cierre de sesión).
+  // El token se toma al empezar: al cerrar sesión se borra justo después.
+  baja: async function () {
+    if (!this.entorno().soporta) return;
+    const token = getToken();
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (!sub) return;
+    if (token) await fetch(BACKEND + '/api/push/suscripcion', {
+      method: 'DELETE', headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: sub.endpoint }),
+    }).catch(() => {});
+    await sub.unsubscribe().catch(() => {});
+  },
+
+  // Al entrar: si ya tenía avisos activados y permiso, renueva la suscripción en
+  // silencio (el servicio de push puede cambiarla). Sin permiso, no pregunta nada.
+  alIniciar: function () {
+    if (!(Avis.activa('citas') || Avis.activa('traslados'))) return;
+    if (this.diagnostico() || Notification.permission !== 'granted') return;
+    this.sincronizar().catch(() => {});
+  },
+
+  // Al salir: que este teléfono no siga recibiendo avisos de la cuenta, y que
+  // quien entre después no herede las preferencias (tendrá que activarlas él).
+  alCerrarSesion: function () {
+    return this.baja().catch(() => {}).then(() => { Avis.guardar('citas', false); Avis.guardar('traslados', false); });
+  },
+
+  // Tocar una notificación: el service worker avisa a la app (o la abre con ?abrir=).
+  abrirPantalla: function (pantalla) {
+    const sec = pantallaDePush(pantalla, this.rol());
+    if (sec && Auth.usuario) App.ir(sec);
+  },
+  escuchar: function () {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      if (e.data && e.data.tipo === 'kp-abrir') this.abrirPantalla(e.data.pantalla);
+    });
+  },
+};
+
 // ── UI de avisos in-app (FASE 4) ──────────────────────────────
 // Presenta los EVENTOS de cita que emite Avis (`kp:aviso`). NO decide si algo es
 // nuevo, NO consulta datos, NO toca el seen-set, NO vuelve a emitir: solo pinta.
@@ -544,6 +686,12 @@ const Auth = {
     Avis.iniciar();   // carga el seen-set del usuario y siembra el baseline (el primer arranque no avisa)
     actualizarBadgeTransporte(Transporte.fecha);   // estado inicial del punto rojo de Transporte (ESTADO, no evento)
     Revision.iniciar();   // cola sin conexión de la revisión del vehículo + indicador de pendientes
+    Push.alIniciar();     // renueva en silencio la suscripción push si ya estaba activada
+    // Se abrió desde una notificación con la app cerrada: ir a esa pantalla.
+    try {
+      const abrir = new URLSearchParams(location.search).get('abrir');
+      if (abrir) { Push.abrirPantalla(abrir); history.replaceState(null, '', location.pathname); }
+    } catch (e) {}
   },
 
   mostrarLogin: function () {
@@ -1578,9 +1726,11 @@ const Ajustes = {
           '<div class="aj-sep"></div>') +
         '<label class="aj-toggle"><span>Traslados</span>' +
           '<span class="sw"><input type="checkbox" ' + (Avis.activa('traslados') ? 'checked' : '') + ' onchange="Ajustes.toggleNotif(\'traslados\', this.checked)"><i></i></span></label>' +
-        (Avis.permiso() === 'denied'
-          ? '<div class="aj-hint" style="color:var(--rojo)">Las notificaciones están bloqueadas. Actívalas en los ajustes del navegador.</div>'
-          : '<div class="aj-hint">Te avisa cuando entra una cita por aprobar o un traslado, con la app abierta.</div>') +
+        (Push.diagnostico()
+          ? '<div class="aj-hint" style="color:var(--rojo)">' + esc(Push.diagnostico()) + '</div>'
+          : Push.servidor === false
+            ? '<div class="aj-hint">El servidor todavía no envía notificaciones.</div>'
+            : '<div class="aj-hint">Te avisa en el teléfono cuando entra una cita por aprobar o un traslado nuevo, aunque la app esté cerrada.</div>') +
       '</div>' +
 
       '<div class="aj-grupo">Revisión del vehículo</div>' +
@@ -1604,7 +1754,7 @@ const Ajustes = {
   },
 
   toggleNotif: async function (tipo, on) {
-    const ok = await Avis.alternar(tipo, on);
+    const ok = await Push.cambiar(tipo, on);
     this.abrir();   // re-dibuja para reflejar el estado real (por si se negó el permiso)
     if (ok && on) toast('Notificaciones activadas');
   },
@@ -1637,8 +1787,11 @@ const Ajustes = {
     );
   },
 
-  confirmarSalir: function () {
+  confirmarSalir: async function () {
     Hoja.cerrar();
+    // Primero que el servidor olvide este teléfono (con el token aún válido);
+    // como mucho 3 s, para que salir nunca se quede colgado sin red.
+    await Promise.race([Push.alCerrarSesion(), new Promise((ok) => setTimeout(ok, 3000))]);
     api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setToken('');
     try { if (Vivo.ws) Vivo.ws.close(); } catch (e) {}
@@ -2675,6 +2828,7 @@ function registrarCicloDeVida() {
 
 // ── Arranque ──────────────────────────────────────────────────
 AvisosUI.init();          // escucha kp:aviso ANTES de que Auth.init pueda auto-arrancar sesión
+Push.escuchar();          // toques en notificaciones con la app abierta
 registrarCicloDeVida();   // listeners de online/visibilidad (la reconexión WS la dispara Vivo)
 registrarCicloRevision(); // reintento de la cola de la revisión del vehículo al volver la red
 Auth.init();

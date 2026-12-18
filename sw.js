@@ -2,7 +2,8 @@
 // ══════════════════════════════════════════════════════════════
 // Service Worker de la PWA — mínimo a propósito.
 //
-// Solo existe para que la app se pueda instalar. Guarda en caché los
+// Existe para que la app se pueda instalar y para mostrar las notificaciones
+// push (al final del archivo). Guarda en caché los
 // archivos de la instalación (manifest e iconos) y NADA más:
 //  · index.html y app.js no se tocan: siguen yendo a la red como siempre,
 //    así "Actualizar la app" trae la última versión igual que antes.
@@ -60,5 +61,48 @@ self.addEventListener('fetch', event => {
 
   event.respondWith(
     caches.match(limpia).then(guardada => guardada || fetch(req))
+  );
+});
+
+// ── Notificaciones push ───────────────────────────────────────
+// El servidor manda un JSON { titulo, cuerpo, pantalla, etiqueta }. Se muestra
+// siempre (iOS retira el permiso si un push no muestra nada). Tocarla lleva a
+// la pantalla indicada: si la app está abierta se le avisa; si no, se abre.
+// No se guarda nada: el aviso no lleva datos de clientes, solo un texto corto.
+// <sw-push>
+function datosNotificacion(texto) {
+  let d = {};
+  try { d = JSON.parse(texto || '{}') || {}; } catch (e) { d = {}; }
+  const pantalla = d.pantalla === 'citas' || d.pantalla === 'transporte' ? d.pantalla : '';
+  return {
+    titulo: String(d.titulo || 'Kisses and Paws').slice(0, 80),
+    opciones: {
+      body: String(d.cuerpo || 'Tienes un aviso nuevo').slice(0, 160),
+      tag: String(d.etiqueta || 'kp-aviso').slice(0, 64),   // avisos del mismo tipo se reemplazan, no se apilan
+      renotify: true,
+      icon: 'icons/icon-192.png',
+      badge: 'icons/icon-192.png',
+      data: { pantalla },
+    },
+  };
+}
+// </sw-push>
+
+self.addEventListener('push', event => {
+  const n = datosNotificacion(event.data ? event.data.text() : '');
+  event.waitUntil(self.registration.showNotification(n.titulo, n.opciones));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const pantalla = (event.notification.data && event.notification.data.pantalla) || '';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(lista => {
+      const abrir = () => self.clients.openWindow(self.registration.scope + (pantalla ? '?abrir=' + pantalla : ''));
+      const app = lista.find(c => c.url.startsWith(self.registration.scope));
+      if (!app) return abrir();
+      app.postMessage({ tipo: 'kp-abrir', pantalla });
+      return app.focus().catch(abrir);   // p. ej. una ventana congelada en iOS
+    })
   );
 });
