@@ -14,7 +14,7 @@ assert.ok(ini !== -1 && fin > ini, 'no se encontró el bloque <nueva-cita>');
 const N = new Function(app.slice(ini, fin) +
   '\n;return { NC_SERVICIOS, NC_MAX_MASCOTAS, ncChoca, ncAlternar, ncEsPequena, ncServiciosDe, ncTodos, ncNecesita, ncFalta, ncConsultasHuecos, ncIntersectar, ncCuerpo, ncNivelCupo };')();
 
-const firu = { key: 'p1', petId: 'p1', nombre: 'Firu', raza: 'Poodle', pequena: true };
+const firu = { key: 'p1', petId: 'p1', nombre: 'Firu', raza: 'Poodle', pequena: true, size: 'Small' };
 const luna = { key: 'p2', petId: 'p2', nombre: 'Luna', raza: null, pequena: false };
 const base = (extra) => Object.assign({
   cliente: { id: 'c1', name: 'Ana', phone: '555-1234' }, clienteNuevo: null,
@@ -116,7 +116,7 @@ test('una mascota va a /api/appointments, sin dinero', () => {
   assert.deepEqual(p.body, {
     clientId: 'c1', cliente: 'Ana', telefono: '555-1234', fecha: '2026-12-28', hora: '09:00', hasta: null,
     horaEntrada: null, horaSalida: null, transporte: true, notas: 'ojo, muerde', forzar: false, estado: 'confirmed',
-    servicios: ['Bath'], petId: 'p1', mascota: 'Firu', raza: 'Poodle', pequena: true,
+    servicios: ['Bath'], petId: 'p1', mascota: 'Firu', raza: 'Poodle', tamano: 'Small', pequena: true,
   });
   assert.ok(!/price|precio|monto|deposit|pack/i.test(JSON.stringify(p.body)));
 });
@@ -128,8 +128,8 @@ test('varias mascotas van a /grupo, cada una con sus servicios', () => {
   assert.equal(p.body.hasta, '2026-12-31');
   assert.equal(p.body.horaEntrada, '08:30');
   assert.deepEqual(p.body.mascotas, [
-    { petId: 'p1', mascota: 'Firu', raza: 'Poodle', pequena: true, servicios: ['Bath'] },
-    { petId: 'p2', mascota: 'Luna', raza: null, pequena: false, servicios: ['Boarding'] },
+    { petId: 'p1', mascota: 'Firu', raza: 'Poodle', tamano: 'Small', pequena: true, servicios: ['Bath'] },
+    { petId: 'p2', mascota: 'Luna', raza: null, tamano: null, pequena: false, servicios: ['Boarding'] },
   ]);
   assert.equal(p.body.mascota, undefined);
 });
@@ -209,4 +209,13 @@ test('cambiar cliente o mascotas suelta la hora elegida', () => {
     assert.match(ui.slice(i, ui.indexOf('\n  },', i) + 4 > i ? ui.indexOf('\n  },', i) : i + 400), /e\.hora = null/, f);
   }
   assert.match(ui, /this\.huecos\.indexOf\(e\.hora\) === -1\) e\.hora = null/);
+});
+
+test('cerrar desde el paso 3 pide confirmar, y el fondo pasa por ahí', () => {
+  const ui = app.slice(app.indexOf('const NuevaCita = {'), app.indexOf('// 3 · TRANSPORTE'));
+  assert.match(ui, /if \(!seguro && this\.e && this\.e\.paso >= 3\) \{ this\.salir = true;/);
+  assert.match(ui, /NuevaCita\.cerrar\(true\)">Descartar/);
+  assert.match(app, /else if \(\$\('hoja'\)\.dataset\.dueno === 'nc' && NuevaCita\.e\) NuevaCita\.cerrar\(\);/);
+  // "Crearla igual" no es el botón principal.
+  assert.doesNotMatch(ui, /btn-solido[^"]*" onclick="NuevaCita\.crear\(true\)"/);
 });

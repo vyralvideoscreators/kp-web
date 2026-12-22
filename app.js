@@ -248,12 +248,12 @@ function ncCuerpo(e) {
   if (ms.length === 1) {
     const m = ms[0];
     return { ruta: '/api/appointments', body: Object.assign(comun, {
-      servicios: ncServiciosDe(e, m), petId: m.petId || null, mascota: m.nombre, raza: m.raza || null, pequena: !!m.pequena,
+      servicios: ncServiciosDe(e, m), petId: m.petId || null, mascota: m.nombre, raza: m.raza || null, tamano: m.size || null, pequena: !!m.pequena,
     }) };
   }
   return { ruta: '/api/appointments/grupo', body: Object.assign(comun, {
     servicios: ncTodos(e),
-    mascotas: ms.map((m) => ({ petId: m.petId || null, mascota: m.nombre, raza: m.raza || null, pequena: !!m.pequena, servicios: ncServiciosDe(e, m) })),
+    mascotas: ms.map((m) => ({ petId: m.petId || null, mascota: m.nombre, raza: m.raza || null, tamano: m.size || null, pequena: !!m.pequena, servicios: ncServiciosDe(e, m) })),
   }) };
 }
 
@@ -311,7 +311,7 @@ const Hoja = {
   abrir: function (html, delCalendario) { if (!delCalendario) Calendario.op = null; $('hoja').dataset.dueno = ''; $('hoja').innerHTML = html; $('velo').classList.add('on'); $('hoja').classList.add('on'); },
   cerrar: function () { $('velo').classList.remove('on'); $('hoja').classList.remove('on'); },
   // Tocar el fondo: con el calendario abierto equivale a Cancelar (vuelve a la hoja de origen).
-  fondo: function () { if (Calendario.op) Calendario.cancelar(); else this.cerrar(); },
+  fondo: function () { if (Calendario.op) Calendario.cancelar(); else if ($('hoja').dataset.dueno === 'nc' && NuevaCita.e) NuevaCita.cerrar(); else this.cerrar(); },
 };
 
 // Calendario en la hoja inferior. Calendario.abrir({ valor, min, max, titulo,
@@ -337,7 +337,7 @@ const Calendario = {
     const ultimoAnt = sumarDias(this.anio + '-' + dos(this.mes + 1) + '-01', -1);
     const primeroSig = sig.anio + '-' + dos(sig.mes + 1) + '-01';
     const puedeAnt = !o.min || ultimoAnt >= o.min, puedeSig = !o.max || primeroSig <= o.max;
-    let h = (o.titulo ? '<h3>' + esc(o.titulo) + '</h3>' : '') +
+    let h = (o.titulo ? '<h3>' + esc(o.titulo) + '</h3>' : '') + (o.leyenda ? '<p class="aj-hint cal-leyenda">' + esc(o.leyenda) + '</p>' : '') +
       '<div class="cal-cab"><b>' + MESES[this.mes].charAt(0).toUpperCase() + MESES[this.mes].slice(1) + ' ' + this.anio + '</b>' +
       '<button class="cal-flecha" aria-label="Mes anterior"' + (puedeAnt ? ' onclick="Calendario.mover(-1)"' : ' disabled') + '>‹</button>' +
       '<button class="cal-flecha" aria-label="Mes siguiente"' + (puedeSig ? ' onclick="Calendario.mover(1)"' : ' disabled') + '>›</button></div>' +
@@ -1388,6 +1388,7 @@ const NuevaCita = {
     if (this.guardando) return toast('Guardando la cita anterior…');
     this.e = { paso: 1, cliente: null, clienteNuevo: null, fichas: null, mascotas: [], mismo: true, servicios: [], porMascota: {}, mascotaActiva: null,
       fecha: null, hora: null, hasta: null, horaEntrada: '', horaSalida: '', horaLibre: '', transporte: null, notas: '', forzar: false };
+    this.salir = false; this.ultimoPaso = null;
     this.filtro = ''; this.huecos = null; this.huecosError = null; this.huecosClave = null; this.sinHueco = false;
     this.clientes = Clientes.cargado ? Clientes.lista : [];
     this.pintar();
@@ -1398,26 +1399,37 @@ const NuevaCita = {
     }
   },
 
-  cerrar: function () { this.e = null; Hoja.cerrar(); },
+  cerrar: function (seguro) {
+    if (this.guardando) return toast('Guardando la cita…');
+    if (!seguro && this.e && this.e.paso >= 3) { this.salir = true; this.pintar(); return; }
+    this.e = null; this.salir = false; Hoja.cerrar();
+  },
+  seguir: function () { this.salir = false; this.pintar(); },
 
   // Marco común: progreso, título, contenido y botones.
   pintar: function () {
     const e = this.e; if (!e) return;
     const p = e.paso;
-    const cuerpo = [null, this.paso1, this.paso2, this.paso3, this.paso4, this.paso5, this.paso6][p].call(this);
+    const cuerpo = this.salir
+      ? '<div class="nc-aviso"><b>¿Descartar esta cita?</b><span>Se pierde lo que has elegido.</span>' +
+        '<div class="fila-botones"><button class="btn-linea" onclick="NuevaCita.seguir()">Seguir con la cita</button>' +
+        '<button class="btn-linea nc-rojo" onclick="NuevaCita.cerrar(true)">Descartar</button></div></div>'
+      : [null, this.paso1, this.paso2, this.paso3, this.paso4, this.paso5, this.paso6][p].call(this);
     const sigTexto = p === 6 ? (this.guardando ? 'Creando…' : 'Crear cita') : 'Siguiente';
-    const mostrarSig = !(p === 1 && !e.clienteNuevo) && p !== 5;
+    const mostrarSig = !(p === 1 && !e.clienteNuevo) && p !== 5 && !this.salir;
     Hoja.abrir(
       '<div class="nc-prog" aria-label="Paso ' + p + ' de 6">' + [1, 2, 3, 4, 5, 6].map((i) => '<span class="' + (i <= p ? 'on' : '') + '"></span>').join('') + '</div>' +
       '<div class="nc-cab"><span class="nc-paso">Paso ' + p + ' de 6</span><button class="nc-x" onclick="NuevaCita.cerrar()" aria-label="Cerrar">×</button></div>' +
       '<h3>' + esc(NC_PASOS[p - 1]) + '</h3>' +
       '<div class="nc-cuerpo">' + cuerpo + '</div>' +
       '<div class="nc-error" id="ncError"></div>' +
-      '<div class="fila-botones nc-pie">' +
+      (this.salir ? '' : '<div class="fila-botones nc-pie">' +
         (p > 1 ? '<button class="btn-linea" onclick="NuevaCita.atras()"' + (this.guardando ? ' disabled' : '') + '>Atrás</button>' : '<button class="btn-linea" onclick="NuevaCita.cerrar()">Cancelar</button>') +
         (mostrarSig ? '<button class="btn-linea btn-solido" id="ncSig" onclick="NuevaCita.siguiente()"' + (this.guardando ? ' disabled' : '') + '>' + sigTexto + '</button>' : '') +
-      '</div>');
+      '</div>'));
     $('hoja').dataset.dueno = 'nc';
+    // Paso nuevo: la vista vuelve arriba (dentro del mismo paso se queda donde está).
+    if (this.ultimoPaso !== p) { $('hoja').scrollTop = 0; this.ultimoPaso = p; }
   },
 
   error: function (t) { const el = $('ncError'); if (el) el.textContent = t || ''; },
@@ -1447,7 +1459,7 @@ const NuevaCita = {
         '<input class="aj-input" id="ncNom" autocomplete="off" value="' + esc(e.clienteNuevo.nombre) + '" oninput="NuevaCita.e.clienteNuevo.nombre=this.value">' +
         '<label class="aj-lab" for="ncTel">Teléfono</label>' +
         '<input class="aj-input" id="ncTel" type="tel" inputmode="tel" autocomplete="off" value="' + esc(e.clienteNuevo.tel) + '" oninput="NuevaCita.e.clienteNuevo.tel=this.value">' +
-        '<p class="aj-hint">La ficha completa se rellena después en el CRM.</p>' +
+        '<p class="aj-hint">Se guarda solo en esta cita, sin ficha. Si quieres su ficha, créala luego en el CRM.</p>' +
         '<button class="btn-linea nc-ancho" onclick="NuevaCita.e.clienteNuevo=null;NuevaCita.pintar()">Buscar un cliente que ya existe</button>';
     }
     return '<input class="buscar" id="ncBuscar" placeholder="Nombre, teléfono o mascota" autocomplete="off" value="' + esc(this.filtro) + '" oninput="NuevaCita.buscar(this.value)">' +
@@ -1538,17 +1550,19 @@ const NuevaCita = {
         '<button class="' + (!e.mismo ? 'on' : '') + '" onclick="NuevaCita.mismo(false)">Cada una lo suyo</button></div>';
       if (!e.mismo) {
         if (!e.mascotaActiva || !e.mascotas.some((m) => m.key === e.mascotaActiva)) e.mascotaActiva = e.mascotas[0].key;
-        h += '<div class="seg nc-seg">' + e.mascotas.map((m) => '<button class="' + (m.key === e.mascotaActiva ? 'on' : '') + '" onclick="NuevaCita.activa(\'' + idSeguro(m.key) + '\')">' +
-          esc(m.nombre) + ((e.porMascota[m.key] || []).length ? ' ✓' : '') + '</button>').join('') + '</div>';
+        h += '<div class="seg nc-seg">' + e.mascotas.map((m) => '<button class="' + (m.key === e.mascotaActiva ? 'on' : '') + ((e.porMascota[m.key] || []).length ? ' hecho' : '') + '" onclick="NuevaCita.activa(\'' + idSeguro(m.key) + '\')"' + ((e.porMascota[m.key] || []).length ? ' aria-label="' + esc(m.nombre) + ', con servicios"' : '') + '>' +
+          esc(m.nombre) + '</button>').join('') + '</div>';
       }
     }
     const elegidos = e.mismo ? e.servicios : (e.porMascota[e.mascotaActiva] || []);
+    const hayApagados = NC_SERVICIOS.some((x) => elegidos.indexOf(x.s) === -1 && ncChoca(x.s, elegidos));
     h += '<div class="nc-grid">' + NC_SERVICIOS.map((x) => {
       const on = elegidos.indexOf(x.s) !== -1;
       const off = !on && ncChoca(x.s, elegidos);
       return '<button class="nc-op nc-serv' + (on ? ' on' : '') + '"' + (off ? ' disabled' : '') + ' onclick="NuevaCita.alternarServicio(' + NC_SERVICIOS.indexOf(x) + ')">' +
         '<b>' + esc(x.s) + '</b><span>' + esc(x.d) + '</span></button>';
-    }).join('') + '</div>';
+    }).join('') + '</div>' +
+      (hayApagados ? '<p class="aj-hint">Los apagados no se pueden juntar con ' + esc(elegidos.join(' + ')) + '. Quítalo para elegirlos.</p>' : '');
     return h;
   },
   mismo: function (v) { this.e.mismo = v; this.e.hora = null; this.huecos = null; this.pintar(); },
@@ -1593,6 +1607,7 @@ const NuevaCita = {
     const e = this.e, n = ncNecesita(ncTodos(e)), yo = this;
     Calendario.abrir({
       valor: e.fecha, min: hoyYmd(), titulo: 'Elige el día',
+      leyenda: Cupos.noDisponible ? '' : 'El número bajo cada día son los cupos que quedan.',
       marca: (y) => ncNivelCupo(Cupos.dias[y]),
       // Día cerrado: solo boarding (regla del servidor).
       desactivar: (y) => { const d = Cupos.dias[y]; return !!d && d.estado === 'cerrado' && !n.soloBoarding; },
@@ -1641,9 +1656,9 @@ const NuevaCita = {
   // ── Paso 6 · resumen ──
   paso6: function () {
     const e = this.e, n = ncNecesita(ncTodos(e));
-    const fila = (l, v) => v ? '<div class="det-fila"><span>' + esc(l) + '</span><b>' + esc(v) + '</b></div>' : '';
+    const fila = (l, v) => v ? '<div class="det-fila"><span>' + esc(l) + '</span><b>' + esc(v).replace(/\n/g, '<br>') + '</b></div>' : '';
     const cli = e.cliente ? (e.cliente.name || 'Sin nombre') : String(e.clienteNuevo.nombre).trim() + ' (nuevo)';
-    const masc = e.mascotas.map((m) => m.nombre + (e.mismo ? '' : ': ' + ncServiciosDe(e, m).join(' + '))).join(e.mismo ? ', ' : ' · ');
+    const masc = e.mascotas.map((m) => m.nombre + (e.mismo ? '' : ': ' + ncServiciosDe(e, m).join(' + '))).join(e.mismo ? ', ' : '\n');
     let cuando = diaBonito(e.fecha);
     if (n.huecos && e.hora) cuando += ' · ' + e.hora;
     else if (n.horaLibre && e.horaLibre) cuando += ' · ' + e.horaLibre;
@@ -1656,7 +1671,7 @@ const NuevaCita = {
       '<textarea id="ncNotas" rows="2" oninput="NuevaCita.e.notas=this.value">' + esc(e.notas) + '</textarea>';
     if (this.sinHueco) {
       h += '<div class="nc-aviso"><b>' + esc(this.sinHueco) + '</b>' +
-        (this.esDueno() ? '<button class="btn-linea btn-solido nc-ancho" onclick="NuevaCita.crear(true)">Crearla igual</button>' : '<span>Vuelve atrás y elige otra hora.</span>') + '</div>';
+        (this.esDueno() ? '<button class="btn-linea nc-ancho nc-rojo" onclick="NuevaCita.crear(true)">Crearla igual</button>' : '<span>Vuelve atrás y elige otra hora.</span>') + '</div>';
     }
     return h;
   },
@@ -1667,11 +1682,12 @@ const NuevaCita = {
     this.guardando = true; this.sinHueco = false; this.pintar();
     let r;
     try { r = await apiRaw(p.ruta, { method: 'POST', body: p.body }); }
-    catch (err) { r = { code: 0, body: { error: 'Sin conexión: la cita no se creó' } }; }
+    catch (err) { r = { code: 0, body: { error: 'No se pudo confirmar si la cita se creó. Mira la agenda antes de repetirla.' } }; }
     this.guardando = false;
     const sigue = this.e === e && this.visible();
     if (r.code !== 200) {
       if (r.code === 401) return;                 // la sesión terminó: ya se muestra el login
+      if (r.code === 0) { Cupos.olvidar(); }   // pudo llegar: los cupos se vuelven a pedir
       const msg = (r.body && r.body.error) || 'No se pudo crear la cita';
       if (!sigue) return toast(msg);
       // Solo "no hay sitio" se puede pasar por encima (lo decide el servidor con su código).
