@@ -384,6 +384,8 @@ const Calendario = {
 const Avis = {
   seen: {}, tieneBase: false, usuario: null, ocupado: false, pendiente: false,
   epoca: 0, syncTimer: null,               // epoca = guardia de sesión (logout/cambio de usuario)
+  propias: {},                             // citas aceptadas en ESTE dispositivo: id → cuándo
+  PROPIA_MS: 2 * 60 * 1000,                // cuánto vale esa marca (el ping llega en segundos)
   VENTANA_MS: 90 * 24 * 60 * 60 * 1000,    // poda del seen-set (90 días)
   DEBOUNCE_SYNC_MS: 400,                   // agrupa señales de ciclo de vida cercanas
 
@@ -397,6 +399,19 @@ const Avis = {
   idAprobada:  function (c) { return 'appt-confirmed:' + c.id + ':' + (c.confirmadaEl || ''); },
   idPendiente: function (c) { return 'appt-pending:' + c.id; },
   idTrayecto:  function (p) { return 'transport:' + p.id; },
+
+  // ── Lo que hace uno mismo no se le avisa: quien acepta una cita en este
+  //    dispositivo no recibe "Nueva cita" de esa misma cita. Se marca ANTES de
+  //    pedirlo al servidor (el ping del WebSocket puede llegar antes que la
+  //    respuesta) y se olvida si falla. Los demás dispositivos sí la avisan. ──
+  aceptadaAqui:  function (id) { this.propias[id] = Date.now(); },
+  olvidarPropia: function (id) { delete this.propias[id]; },
+  esPropia: function (id) {
+    const t = this.propias[id];
+    if (t === undefined) return false;
+    if (Date.now() - t > this.PROPIA_MS) { delete this.propias[id]; return false; }
+    return true;
+  },
 
   // ── seen-set persistido, aislado por negocio+usuario. El negocio y el usuario
   //    salen del JWT (businessId, userId); si no se puede decodificar, se cae al
@@ -486,6 +501,7 @@ const Avis = {
       for (const c of cand) {
         if (this.visto(c.id)) continue;
         this.marcar(c.id);
+        if (c.tipo === 'cita_aprobada' && c.payload && this.esPropia(c.payload.id)) { this.olvidarPropia(c.payload.id); continue; }
         if (emitir) {
           try { this.emitir(c.tipo, c.payload); }
           catch (e) { if (typeof console !== 'undefined') console.warn('[Avis] fallo al emitir', c.tipo, e); }
@@ -550,6 +566,7 @@ const Avis = {
     this.epoca++;
     if (this.syncTimer) { clearTimeout(this.syncTimer); this.syncTimer = null; }
     this.seen = {}; this.tieneBase = false; this.usuario = null; this.ocupado = false; this.pendiente = false;
+    this.propias = {};
   },
 };
 // </avis>
@@ -1198,9 +1215,14 @@ const Citas = {
     Hoja.abrir(h);
   },
 
+  aceptando: {},   // ids con la aceptación en vuelo: un doble toque no manda dos peticiones
   aceptar: async function (id) {
+    if (this.aceptando[id]) return;
+    this.aceptando[id] = true;
+    Avis.aceptadaAqui(id);   // así este dispositivo no se avisa a sí mismo de la cita que acaba de aceptar
     try { await api('/api/appointments/' + id + '/estado', { method: 'POST', body: { estado: 'confirmed' } }); toast('Cita aceptada'); await this.cargar(true); if (this.vista === 'agenda') this.cargarAgenda(); }
-    catch (e) { toast(e.message); }
+    catch (e) { Avis.olvidarPropia(id); toast(e.message); }
+    finally { delete this.aceptando[id]; }
   },
 
   // Solo recibe el id. El nombre se busca en las citas ya cargadas: viene del

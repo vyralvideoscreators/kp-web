@@ -250,3 +250,41 @@ test('orden: un fallo al emitir no pierde el registro ni tumba la pasada', async
   assert.equal(llamado, 1, 'intentó emitir');
   assert.ok(A.visto('appt-pending:p2'), 'la identidad quedó registrada aunque la emisión fallara');
 });
+
+// ── LO PROPIO NO SE AVISA ─────────────────────────────────────────────────────
+test('propia: la cita aceptada en este dispositivo no se avisa a sí mismo; otra sí', async () => {
+  const estado = { porAprobar: [{ id: 'p1' }, { id: 'p2' }], vivas: [] };
+  const { A, cap } = montar(estado);
+  await A.iniciar();
+  A.aceptadaAqui('p1');                        // la acepto yo aquí
+  estado.porAprobar = [];
+  estado.vivas = [{ id: 'p1', estado: 'confirmed', confirmadaEl: 'T1' }, { id: 'p2', estado: 'confirmed', confirmadaEl: 'T2' }];
+  await A.procesar(true);
+  assert.deepEqual(cap.map(e => e.payload.id), ['p2'], 'solo avisa la que aceptó otro');
+  assert.ok(A.visto('appt-confirmed:p1:T1'), 'la propia queda registrada: no reaparece después');
+  assert.equal(A.esPropia('p1'), false, 'la marca se consume');
+  await A.procesar(true);
+  assert.equal(cap.length, 1, 'ni la propia ni la otra se repiten');
+});
+
+test('propia: si aceptar falla, la marca se olvida y un aviso posterior sí sale', async () => {
+  const estado = { porAprobar: [{ id: 'p1' }], vivas: [] };
+  const { A, cap } = montar(estado);
+  await A.iniciar();
+  A.aceptadaAqui('p1');
+  A.olvidarPropia('p1');                       // el servidor dijo que no
+  estado.porAprobar = [];
+  estado.vivas = [{ id: 'p1', estado: 'confirmed', confirmadaEl: 'T1' }];   // luego la acepta otro
+  await A.procesar(true);
+  assert.equal(cap.length, 1);
+});
+
+test('propia: la marca caduca y se borra al cerrar sesión', async () => {
+  const { A } = montar({});
+  A.aceptadaAqui('p1');
+  A.propias.p1 = Date.now() - A.PROPIA_MS - 1;
+  assert.equal(A.esPropia('p1'), false);
+  A.aceptadaAqui('p2');
+  A.alCerrarSesion();
+  assert.equal(A.esPropia('p2'), false);
+});
