@@ -95,6 +95,178 @@ function etiquetaDia(y, hoy) {
 }
 // </calendario>
 
+// ── Nueva cita (reglas puras) ─────────────────────────────────
+// El paso a paso para crear una cita desde el móvil. Sin dinero: ni precios, ni
+// depósitos, ni packs. Las reglas de servicios son las mismas que las del
+// servidor (motor1.js): si aquí algo se deja pasar, el servidor lo para igual.
+// <nueva-cita>
+const NC_PASOS = ['¿Para quién?', '¿Qué mascotas?', '¿Qué servicio?', '¿Cuándo?', '¿Hay que recogerlo?', 'Revisa y crea'];
+const NC_MAX_MASCOTAS = 4;
+const NC_SERVICIOS = [
+  { s: 'Full grooming', d: 'Baño y corte completo' },
+  { s: 'Bath & Tidy', d: 'Baño y retoque' },
+  { s: 'Bath', d: 'Solo baño' },
+  { s: 'Uñas', d: 'Corte de uñas' },
+  { s: 'NATS', d: 'Limpieza dental' },
+  { s: 'Puppy groom', d: 'Grooming de cachorro' },
+  { s: 'Daycare', d: 'Guardería de día' },
+  { s: 'Boarding', d: 'Hospedaje con noches' },
+  { s: 'Visita al veterinario', d: 'Lo llevamos al vet' },
+  { s: 'Meet & Greet', d: 'Primera visita' },
+];
+const NC_GRUPO = ['Full grooming', 'Bath & Tidy', 'Bath', 'Uñas', 'NATS', 'Puppy groom'];
+const NC_SOLO = ['Meet & Greet'];
+const NC_INCOMPATIBLES = [
+  ['Full grooming', 'Bath & Tidy'], ['Full grooming', 'Bath'], ['Bath & Tidy', 'Bath'],
+  ['Puppy groom', 'Full grooming'], ['Puppy groom', 'Bath & Tidy'], ['Puppy groom', 'Bath'],
+  ['Uñas', 'Full grooming'], ['Uñas', 'Bath & Tidy'], ['Uñas', 'Puppy groom'],
+];
+
+// ¿Se puede añadir `s` a lo ya elegido?
+function ncChoca(s, elegidos) {
+  const otros = (elegidos || []).filter((x) => x !== s);
+  if (!otros.length) return false;
+  if (NC_SOLO.indexOf(s) !== -1 || otros.some((x) => NC_SOLO.indexOf(x) !== -1)) return true;
+  return NC_INCOMPATIBLES.some((p) => (p[0] === s && otros.indexOf(p[1]) !== -1) || (p[1] === s && otros.indexOf(p[0]) !== -1));
+}
+
+// Tocar un servicio: lo quita si estaba; lo añade si no choca; si choca, nada.
+function ncAlternar(elegidos, s) {
+  const l = (elegidos || []).slice();
+  const i = l.indexOf(s);
+  if (i !== -1) { l.splice(i, 1); return l; }
+  if (ncChoca(s, l)) return l;
+  l.push(s);
+  return l;
+}
+
+// "small", "Pequeña"… → true. Igual que el CRM.
+function ncEsPequena(size) {
+  const t = String(size || '').toLowerCase();
+  return t.indexOf('peque') !== -1 || t === 'small' || t === 's';
+}
+
+// Los servicios de cada mascota (iguales para todas o uno por una).
+function ncServiciosDe(e, m) {
+  return e.mismo ? (e.servicios || []) : ((e.porMascota || {})[m.key] || []);
+}
+function ncTodos(e) {
+  const out = [];
+  (e.mascotas || []).forEach((m) => ncServiciosDe(e, m).forEach((s) => { if (out.indexOf(s) === -1) out.push(s); }));
+  return out;
+}
+
+// Qué pide el paso "¿Cuándo?" según los servicios.
+function ncNecesita(servicios) {
+  const l = servicios || [];
+  const grupo = l.some((s) => NC_GRUPO.indexOf(s) !== -1);
+  const boarding = l.indexOf('Boarding') !== -1;
+  const daycare = l.indexOf('Daycare') !== -1;
+  return {
+    huecos: grupo,                                   // hora de las libres
+    hasta: boarding,                                 // día que se va
+    entradaSalida: boarding || daycare,              // horas de llegada y salida
+    horaLibre: !grupo && (l.indexOf('Visita al veterinario') !== -1 || l.indexOf('Meet & Greet') !== -1),
+    soloBoarding: l.length > 0 && l.every((s) => s === 'Boarding'),
+  };
+}
+
+// Qué falta para pasar del paso `p` (1–6). null = se puede seguir.
+function ncFalta(e, p) {
+  if (p === 1) {
+    if (e.cliente) return null;
+    if (!e.clienteNuevo) return 'Elige un cliente';
+    if (!String(e.clienteNuevo.nombre || '').trim()) return 'Escribe el nombre del cliente';
+    if (String(e.clienteNuevo.tel || '').replace(/\D/g, '').length < 7) return 'Escribe un teléfono válido';
+    return null;
+  }
+  if (p === 2) {
+    if (!(e.mascotas || []).length) return 'Elige al menos una mascota';
+    if (e.mascotas.length > NC_MAX_MASCOTAS) return 'Como máximo ' + NC_MAX_MASCOTAS + ' mascotas';
+    if (e.mascotas.some((m) => !String(m.nombre || '').trim())) return 'Falta el nombre de una mascota';
+    return null;
+  }
+  if (p === 3) {
+    const sin = e.mascotas.filter((m) => !ncServiciosDe(e, m).length)[0];
+    if (sin) return e.mismo ? 'Elige un servicio' : 'Elige el servicio de ' + sin.nombre;
+    return null;
+  }
+  if (p === 4) {
+    const n = ncNecesita(ncTodos(e));
+    if (!e.fecha) return 'Elige el día';
+    if (n.huecos && !e.hora) return 'Elige la hora';
+    if (n.hasta && !e.hasta) return 'Elige el día que se va';
+    if (n.hasta && e.hasta <= e.fecha) return 'El boarding necesita al menos una noche';
+    return null;
+  }
+  if (p === 5) return e.transporte === true || e.transporte === false ? null : 'Elige si hay transporte';
+  return null;
+}
+
+// Las consultas de horas libres: una por cada combinación de grooming distinta.
+// Cuentan las mascotas que van a grooming (ocupan un sitio cada una).
+function ncConsultasHuecos(e) {
+  const grupos = {};
+  (e.mascotas || []).forEach((m) => {
+    const g = ncServiciosDe(e, m).filter((s) => NC_GRUPO.indexOf(s) !== -1);
+    if (!g.length) return;
+    const k = g.slice().sort().join(',');
+    (grupos[k] = grupos[k] || []).push(m);
+  });
+  const conGrooming = Object.keys(grupos).reduce((t, k) => t + grupos[k].length, 0);
+  return Object.keys(grupos).map((k) => {
+    const pequenas = grupos[k].every((m) => m.pequena);
+    return '/api/availability?servicios=' + encodeURIComponent(k) + '&desde=' + e.fecha +
+      '&mascotas=' + conGrooming + (pequenas ? '&pequena=true' : '');
+  });
+}
+
+// Solo valen las horas que sirven a todas las consultas.
+function ncIntersectar(listas) {
+  if (!listas.length) return [];
+  return listas[0].filter((h) => listas.every((l) => l.indexOf(h) !== -1));
+}
+
+// Lo que se manda al servidor: una mascota → /api/appointments; varias → /grupo.
+function ncCuerpo(e) {
+  const n = ncNecesita(ncTodos(e));
+  const cliente = e.cliente
+    ? { clientId: e.cliente.id, cliente: e.cliente.name || null, telefono: e.cliente.phone || null }
+    : { clientId: null, cliente: String(e.clienteNuevo.nombre).trim(), telefono: String(e.clienteNuevo.tel).trim() };
+  const comun = Object.assign(cliente, {
+    fecha: e.fecha,
+    hora: n.huecos ? e.hora : (n.horaLibre ? (e.horaLibre || null) : null),
+    hasta: n.hasta ? e.hasta : null,
+    horaEntrada: n.entradaSalida ? (e.horaEntrada || null) : null,
+    horaSalida: n.entradaSalida ? (e.horaSalida || null) : null,
+    transporte: e.transporte === true,
+    notas: String(e.notas || '').trim() || null,
+    forzar: e.forzar === true,
+    estado: 'confirmed',
+  });
+  const ms = e.mascotas;
+  if (ms.length === 1) {
+    const m = ms[0];
+    return { ruta: '/api/appointments', body: Object.assign(comun, {
+      servicios: ncServiciosDe(e, m), petId: m.petId || null, mascota: m.nombre, raza: m.raza || null, pequena: !!m.pequena,
+    }) };
+  }
+  return { ruta: '/api/appointments/grupo', body: Object.assign(comun, {
+    servicios: ncTodos(e),
+    mascotas: ms.map((m) => ({ petId: m.petId || null, mascota: m.nombre, raza: m.raza || null, pequena: !!m.pequena, servicios: ncServiciosDe(e, m) })),
+  }) };
+}
+
+// Cómo se pinta un día en el calendario según sus cupos.
+function ncNivelCupo(dia) {
+  if (!dia) return null;
+  if (dia.estado === 'cerrado' || dia.estado === 'bloqueado') return { txt: '', cls: 'cerrado' };
+  if (dia.estado === 'pasado' || dia.estado === 'terminado') return null;
+  if (dia.quedan <= 0) return { txt: 'lleno', cls: 'lleno' };
+  return { txt: String(dia.quedan), cls: dia.quedan <= 3 ? 'poco' : 'ok' };
+}
+// </nueva-cita>
+
 let toastTimer = null;
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('on');
@@ -136,7 +308,7 @@ async function apiRaw(ruta, opciones) {
 const Hoja = {
   // `delCalendario`: solo el calendario lo pasa; cualquier otra hoja que se abra
   // encima lo descarta, para que no quede a medias.
-  abrir: function (html, delCalendario) { if (!delCalendario) Calendario.op = null; $('hoja').innerHTML = html; $('velo').classList.add('on'); $('hoja').classList.add('on'); },
+  abrir: function (html, delCalendario) { if (!delCalendario) Calendario.op = null; $('hoja').dataset.dueno = ''; $('hoja').innerHTML = html; $('velo').classList.add('on'); $('hoja').classList.add('on'); },
   cerrar: function () { $('velo').classList.remove('on'); $('hoja').classList.remove('on'); },
   // Tocar el fondo: con el calendario abierto equivale a Cancelar (vuelve a la hoja de origen).
   fondo: function () { if (Calendario.op) Calendario.cancelar(); else this.cerrar(); },
@@ -171,15 +343,21 @@ const Calendario = {
       '<button class="cal-flecha" aria-label="Mes siguiente"' + (puedeSig ? ' onclick="Calendario.mover(1)"' : ' disabled') + '>›</button></div>' +
       '<div class="cal-rejilla">' + ['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((d) => '<span class="cal-sem">' + d + '</span>').join('') +
       rejillaMes(this.anio, this.mes).map((c) => {
-        const ok = enRango(c.ymd, o.min, o.max);
-        const cls = 'cal-dia' + (c.delMes ? '' : ' fuera') + (c.ymd === o.valor ? ' sel' : '') + (c.ymd === hoy ? ' hoy' : '');
-        return '<button class="' + cls + '"' + (ok ? ' onclick="Calendario.elegir(\'' + c.ymd + '\')"' : ' disabled') + ' aria-label="' + esc(diaBonito(c.ymd)) + '">' + c.dia + '</button>';
+        const ok = enRango(c.ymd, o.min, o.max) && !(o.desactivar && o.desactivar(c.ymd));
+        // Marca opcional bajo el número (p. ej. los cupos que quedan ese día).
+        const mk = (o.marca && c.delMes && ok) ? o.marca(c.ymd) : null;
+        const cls = 'cal-dia' + (c.delMes ? '' : ' fuera') + (c.ymd === o.valor ? ' sel' : '') + (c.ymd === hoy ? ' hoy' : '') + (mk ? ' con-marca m-' + mk.cls : '');
+        return '<button class="' + cls + '"' + (ok ? ' onclick="Calendario.elegir(\'' + c.ymd + '\')"' : ' disabled') + ' aria-label="' + esc(diaBonito(c.ymd)) + (mk && mk.txt ? ', ' + esc(mk.txt === 'lleno' ? 'lleno' : mk.txt + ' cupos') : '') + '">' + c.dia +
+          (mk && mk.txt ? '<small class="cal-marca">' + esc(mk.txt) + '</small>' : '') + '</button>';
       }).join('') + '</div>' +
       '<div class="fila-botones"><button class="btn-linea" onclick="Calendario.cancelar()">Cancelar</button>' +
       (enRango(hoy, o.min, o.max) ? '<button class="btn-linea btn-solido" onclick="Calendario.elegir(\'' + hoy + '\')">Hoy</button>' : '') + '</div>';
     Hoja.abrir(h, true);
   },
-  mover: function (d) { const m = moverMes(this.anio, this.mes, d); this.anio = m.anio; this.mes = m.mes; this.pintar(); },
+  mover: function (d) {
+    const m = moverMes(this.anio, this.mes, d); this.anio = m.anio; this.mes = m.mes; this.pintar();
+    if (this.op && this.op.alMover) this.op.alMover(m.anio, m.mes);
+  },
   elegir: function (y) {
     const o = this.op || {};
     if (!enRango(y, o.min, o.max)) return;
@@ -868,6 +1046,7 @@ const Citas = {
   // EVENTOS de notificación ya no vive aquí: la hace Avis (fuente única) antes
   // de llamar a esto desde Avis.alRecibirPing.
   refrescarPorEvento: function () {
+    Cupos.olvidar();   // otra cita entró o salió: los cupos ya no valen
     if (App.actual === 'citas') { this.cargar(true); if (this.vista === 'agenda') this.cargarAgenda(); }
     else this.contarPendientes();
   },
@@ -888,11 +1067,17 @@ const Citas = {
 
   // La agenda se busca por día (como Transporte): confirmadas de esa fecha.
   cargarAgenda: async function () {
+    const f = this.fechaAgenda;
     this.agendaCargando = true; this.agendaError = null;
     if (App.actual === 'citas' && this.vista === 'agenda') this.pintar();
     try {
-      this.agendaCitas = await api('/api/appointments?desde=' + this.fechaAgenda + '&hasta=' + this.fechaAgenda + '&estado=confirmed');
-    } catch (e) { this.agendaError = e.message; this.agendaCitas = []; }
+      const [citas] = await Promise.all([
+        api('/api/appointments?desde=' + f + '&hasta=' + f + '&estado=confirmed'),
+        Cupos.cargar(f, f),   // nunca falla: sin cupos, la agenda se ve igual
+      ]);
+      if (this.fechaAgenda !== f) return;   // ya se pidió otro día
+      this.agendaCitas = citas;
+    } catch (e) { if (this.fechaAgenda !== f) return; this.agendaError = e.message; this.agendaCitas = []; }
     this.agendaCargando = false;
     if (App.actual === 'citas' && this.vista === 'agenda') this.pintar();
   },
@@ -914,10 +1099,18 @@ const Citas = {
       '<button class="' + (this.vista === 'agenda' ? 'on' : '') + '" onclick="Citas.cambiar(\'agenda\')">Agenda</button>' +
       '</div>';
     h += this.vista === 'aprobar' ? this.pintarAprobar(pend) : this.pintarAgenda();
+    if (NuevaCita.puede()) h += '<button class="nc-fab" onclick="NuevaCita.abrir()" aria-label="Nueva cita"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Nueva cita</button>';
     $('p-citas').innerHTML = h;
   },
 
   cambiar: function (v) { this.vista = v; this.pintar(); if (v === 'agenda') this.cargarAgenda(); },
+
+  // Tras crear una cita desde la app: se enseña la agenda de ese día.
+  trasCrear: function (fecha) {
+    this.fechaAgenda = fecha; this.vista = 'agenda';
+    this.cargar(true);
+    if (App.actual === 'citas') { this.pintar(); this.cargarAgenda(); }
+  },
 
   pintarAprobar: function (pend) {
     if (!pend.length) return '<div class="vacio"><div class="vt">Nada por aprobar</div><div class="vs">Las solicitudes nuevas aparecen aquí en cuanto entran.</div></div>';
@@ -946,6 +1139,7 @@ const Citas = {
       '<button class="tr-nav" onclick="Citas.agDia(1)" aria-label="Día siguiente">›</button>' +
       (esHoy ? '' : '<button class="tr-hoy" onclick="Citas.agHoy()">Hoy</button>') +
       '</div>';
+    h += Cupos.tarjeta(this.fechaAgenda);
     if (this.agendaCargando) return h + skeletons(3);
     if (this.agendaError) return h + '<div class="vacio"><div class="vt">No se pudo cargar</div><div class="vs">' + esc(this.agendaError) + '</div></div>';
     const ag = this.agendaCitas.slice().sort((a, b) => (a.hora || '').localeCompare(b.hora || ''));
@@ -1098,6 +1292,399 @@ const Clientes = {
           '<svg viewBox="0 0 24 24" stroke="currentColor"><path d="M12 3a9 9 0 00-8 13l-1 5 5-1a9 9 0 103.9-17z"/><path d="M8.5 9c0 4 3 6.5 6.5 6.5" stroke-width="1.6"/></svg></a>' +
       '</div>' : '') +
     '</div>';
+  },
+};
+
+// ══════════════════════════════════════════════════════════════
+// CUPOS DEL DÍA — cuántas mascotas más caben en grooming
+// ══════════════════════════════════════════════════════════════
+// Lo calcula el servidor con el mismo algoritmo que da las horas libres. Si el
+// servidor aún no lo ofrece (404), el indicador simplemente no aparece.
+const Cupos = {
+  dias: {}, noDisponible: false, gen: 0,
+
+  // Pide [desde, hasta] (≤ 31 días) y guarda cada día. Devuelve true si cargó.
+  cargar: async function (desde, hasta) {
+    if (this.noDisponible) return false;
+    const g = this.gen;
+    try {
+      const r = await apiRaw('/api/availability/cupos?desde=' + desde + '&hasta=' + hasta);
+      // 404: este servidor aún no lo ofrece; no se insiste en toda la sesión.
+      if (r.code === 404) { this.noDisponible = true; return false; }
+      if (r.code !== 200 || g !== this.gen) return false;   // error, o los datos ya caducaron
+      (r.body.dias || []).forEach((d) => { this.dias[d.fecha] = d; });
+      return true;
+    } catch (e) { return false; }
+  },
+  // El mes que pinta el calendario (42 días, en dos tandas de ≤ 31).
+  cargarMes: async function (anio, mes) {
+    const r = rejillaMes(anio, mes);
+    const ok = await this.cargar(r[0].ymd, r[29].ymd);
+    if (ok) await this.cargar(r[30].ymd, r[41].ymd);
+    return ok;
+  },
+  olvidar: function () { this.dias = {}; this.gen++; },
+
+  // La tarjeta de la agenda. soloVer: sin abrir el detalle (dentro de otra hoja).
+  tarjeta: function (y, soloVer) {
+    const d = this.dias[y];
+    if (!d) return '';
+    if (d.estado === 'cerrado' || d.estado === 'bloqueado') {
+      return '<div class="tarjeta cupo-tarjeta"><div class="cupo-num">—</div><div class="cupo-txt"><b>' +
+        (d.estado === 'cerrado' ? 'Cerrado para grooming' : 'Día bloqueado') + '</b>' + this.extras(d) + '</div></div>';
+    }
+    if (d.estado === 'pasado') return '';
+    if (d.estado === 'terminado') return '<div class="tarjeta cupo-tarjeta"><div class="cupo-num">—</div><div class="cupo-txt"><b>Hoy ya no se empieza grooming</b>' +
+      '<span class="cupo-sub">Pasó la última hora de inicio' + this.extras(d, true) + '</span></div></div>';
+    const nivel = d.quedan <= 0 ? 'lleno' : d.quedan <= 3 ? 'poco' : 'ok';
+    return '<div class="tarjeta cupo-tarjeta"' + (soloVer ? '' : ' onclick="Cupos.detalle(\'' + y + '\')"') + '>' +
+      '<div class="cupo-num ' + nivel + '">' + (d.quedan <= 0 ? '0' : '≈' + d.quedan) + '</div>' +
+      '<div class="cupo-txt"><b>' + (d.quedan <= 0 ? 'Grooming lleno' : (d.quedan === 1 ? 'Queda 1 cupo' : 'Quedan ' + d.quedan + ' cupos')) + '</b>' +
+        '<div class="cupo-barra"><span style="width:' + Math.max(0, Math.min(100, Number(d.ocupado) || 0)) + '%"></span></div>' +
+        '<span class="cupo-sub">' + (Number(d.ocupado) || 0) + ' % ocupado' + this.extras(d, true) + '</span></div>' +
+      (soloVer ? '' : '<span class="cupo-mas" aria-hidden="true">›</span>') + '</div>';
+  },
+  extras: function (d, enLinea) {
+    const t = [];
+    if (d.boarding) t.push(d.boarding + ' en boarding');
+    if (d.daycare) t.push(d.daycare + ' en daycare');
+    if (!t.length) return '';
+    return enLinea ? ' · ' + t.join(' · ') : '<span class="cupo-sub">' + t.join(' · ') + '</span>';
+  },
+
+  // Detalle: cuántas caben si todas fueran de un mismo servicio.
+  detalle: function (y) {
+    const d = this.dias[y];
+    if (!d) return;
+    const fila = (l, v) => '<div class="det-fila"><span>' + esc(l) + '</span><b>' + esc(v) + '</b></div>';
+    const ps = d.porServicio || {};
+    const orden = ['Full grooming', 'NATS', 'Puppy groom', 'Bath & Tidy', 'Bath', 'Uñas'];
+    Hoja.abrir('<h3>Cupos del día</h3><p><b>' + esc(diaBonito(y)) + '</b></p>' +
+      '<p>Mascotas que aún caben en grooming, con las citas que ya hay. El número principal usa la duración media de vuestras citas (' + (Number(d.tipica) || 0) + ' min).</p>' +
+      '<div class="det">' + fila('Ocupado ahora', (Number(d.ocupado) || 0) + ' %') + fila('Mascotas en grooming', String(d.enGrupo || 0)) + '</div>' +
+      '<div class="gtitulo">Si todas fueran…</div><div class="det">' +
+      orden.filter((s) => ps[s] !== undefined).map((s) => fila(s, ps[s] + (ps[s] === 1 ? ' mascota' : ' mascotas'))).join('') + '</div>' +
+      ((d.boarding || d.daycare) ? '<div class="gtitulo">Sin tope (solo se cuentan)</div><div class="det">' +
+        (d.boarding ? fila('En boarding esa noche', String(d.boarding)) : '') + (d.daycare ? fila('En daycare', String(d.daycare)) : '') + '</div>' : '') +
+      '<div class="fila-botones"><button class="btn-linea btn-solido" onclick="Hoja.cerrar()">Entendido</button></div>');
+  },
+};
+
+// ══════════════════════════════════════════════════════════════
+// NUEVA CITA — paso a paso en la hoja inferior
+// ══════════════════════════════════════════════════════════════
+const NuevaCita = {
+  e: null, clientes: [], filtro: '', huecos: null, huecosError: null, guardando: false, sinHueco: false,
+
+  puede: function () { const r = (Auth.usuario && Auth.usuario.rol) || ''; return r === 'owner' || r === 'staff'; },
+  esDueno: function () { return ((Auth.usuario && Auth.usuario.rol) || '') === 'owner'; },
+  // ¿La hoja que se ve es la del asistente? (ni cerrada, ni otra encima, ni el calendario)
+  visible: function () { const h = $('hoja'); return !!h && h.classList.contains('on') && h.dataset.dueno === 'nc' && !Calendario.op; },
+  // Lo que llega tarde (fichas, horas, cupos) solo repinta si el asistente sigue a la vista.
+  repintar: function () { if (this.e && this.visible()) this.pintar(); },
+
+  abrir: async function () {
+    if (!this.puede()) return;
+    if (this.guardando) return toast('Guardando la cita anterior…');
+    this.e = { paso: 1, cliente: null, clienteNuevo: null, fichas: null, mascotas: [], mismo: true, servicios: [], porMascota: {}, mascotaActiva: null,
+      fecha: null, hora: null, hasta: null, horaEntrada: '', horaSalida: '', horaLibre: '', transporte: null, notas: '', forzar: false };
+    this.filtro = ''; this.huecos = null; this.huecosError = null; this.huecosClave = null; this.sinHueco = false;
+    this.clientes = Clientes.cargado ? Clientes.lista : [];
+    this.pintar();
+    if (!Clientes.cargado) {
+      try { this.clientes = await api('/api/clients'); Clientes.lista = this.clientes; Clientes.cargado = true; }
+      catch (e) { this.clientes = []; }
+      if (this.e && this.e.paso === 1) this.repintar();
+    }
+  },
+
+  cerrar: function () { this.e = null; Hoja.cerrar(); },
+
+  // Marco común: progreso, título, contenido y botones.
+  pintar: function () {
+    const e = this.e; if (!e) return;
+    const p = e.paso;
+    const cuerpo = [null, this.paso1, this.paso2, this.paso3, this.paso4, this.paso5, this.paso6][p].call(this);
+    const sigTexto = p === 6 ? (this.guardando ? 'Creando…' : 'Crear cita') : 'Siguiente';
+    const mostrarSig = !(p === 1 && !e.clienteNuevo) && p !== 5;
+    Hoja.abrir(
+      '<div class="nc-prog" aria-label="Paso ' + p + ' de 6">' + [1, 2, 3, 4, 5, 6].map((i) => '<span class="' + (i <= p ? 'on' : '') + '"></span>').join('') + '</div>' +
+      '<div class="nc-cab"><span class="nc-paso">Paso ' + p + ' de 6</span><button class="nc-x" onclick="NuevaCita.cerrar()" aria-label="Cerrar">×</button></div>' +
+      '<h3>' + esc(NC_PASOS[p - 1]) + '</h3>' +
+      '<div class="nc-cuerpo">' + cuerpo + '</div>' +
+      '<div class="nc-error" id="ncError"></div>' +
+      '<div class="fila-botones nc-pie">' +
+        (p > 1 ? '<button class="btn-linea" onclick="NuevaCita.atras()"' + (this.guardando ? ' disabled' : '') + '>Atrás</button>' : '<button class="btn-linea" onclick="NuevaCita.cerrar()">Cancelar</button>') +
+        (mostrarSig ? '<button class="btn-linea btn-solido" id="ncSig" onclick="NuevaCita.siguiente()"' + (this.guardando ? ' disabled' : '') + '>' + sigTexto + '</button>' : '') +
+      '</div>');
+    $('hoja').dataset.dueno = 'nc';
+  },
+
+  error: function (t) { const el = $('ncError'); if (el) el.textContent = t || ''; },
+
+  siguiente: function () {
+    const e = this.e; if (!e) return;
+    // Una mascota nueva escrita pero sin pulsar "Añadir" se añade sola.
+    if (e.paso === 2 && e.nuevaMascota && String(e.nuevaMascota.nombre || '').trim()) { this.anadirMascota(); if (e.nuevaMascota) return; }
+    const falta = ncFalta(e, e.paso);
+    if (falta) return this.error(falta);
+    if (e.paso === 6) return this.crear();
+    this.ir(e.paso + 1);
+  },
+  atras: function () { if (this.e && this.e.paso > 1 && !this.guardando) this.ir(this.e.paso - 1); },
+  ir: function (p) {
+    const e = this.e; e.paso = p; this.sinHueco = false; e.forzar = false;
+    this.pintar();
+    if (p === 2 && e.cliente && !e.fichas) this.cargarFichas();
+    if (p === 4) { this.cargarCuposDe(e.fecha || hoyYmd()); if (e.fecha) this.cargarHuecos(); }
+  },
+
+  // ── Paso 1 · cliente ──
+  paso1: function () {
+    const e = this.e;
+    if (e.clienteNuevo) {
+      return '<label class="aj-lab" for="ncNom">Nombre del cliente</label>' +
+        '<input class="aj-input" id="ncNom" autocomplete="off" value="' + esc(e.clienteNuevo.nombre) + '" oninput="NuevaCita.e.clienteNuevo.nombre=this.value">' +
+        '<label class="aj-lab" for="ncTel">Teléfono</label>' +
+        '<input class="aj-input" id="ncTel" type="tel" inputmode="tel" autocomplete="off" value="' + esc(e.clienteNuevo.tel) + '" oninput="NuevaCita.e.clienteNuevo.tel=this.value">' +
+        '<p class="aj-hint">La ficha completa se rellena después en el CRM.</p>' +
+        '<button class="btn-linea nc-ancho" onclick="NuevaCita.e.clienteNuevo=null;NuevaCita.pintar()">Buscar un cliente que ya existe</button>';
+    }
+    return '<input class="buscar" id="ncBuscar" placeholder="Nombre, teléfono o mascota" autocomplete="off" value="' + esc(this.filtro) + '" oninput="NuevaCita.buscar(this.value)">' +
+      '<div id="ncClientes" class="nc-lista">' + this.filasClientes() + '</div>' +
+      '<button class="btn-linea nc-ancho" onclick="NuevaCita.nuevoCliente()">+ Cliente nuevo</button>';
+  },
+  filasClientes: function () {
+    const q = this.filtro.trim().toLowerCase();
+    if (!this.clientes.length) return Clientes.cargado ? '<div class="vacio"><div class="vs">Aún no hay clientes.</div></div>' : skeletons(3);
+    const r = (!q ? this.clientes : this.clientes.filter((c) => (c.name || '').toLowerCase().includes(q) ||
+      (c.phone || '').toLowerCase().includes(q) || (c.mascotas || '').toLowerCase().includes(q))).slice(0, 40);
+    if (!r.length) return '<div class="vacio"><div class="vs">Nadie coincide. Puedes crearlo como cliente nuevo.</div></div>';
+    return r.map((c) => '<button class="nc-op nc-cli" onclick="NuevaCita.elegirCliente(\'' + idSeguro(c.id) + '\')">' +
+      '<b>' + esc(c.name || 'Sin nombre') + '</b><span>' + esc([c.mascotas, c.phone].filter(Boolean).join(' · ') || 'Sin mascotas') + '</span></button>').join('');
+  },
+  buscar: function (v) { this.filtro = v; const l = $('ncClientes'); if (l) l.innerHTML = this.filasClientes(); },
+  nuevoCliente: function () {
+    const e = this.e; e.cliente = null; e.fichas = []; e.mascotas = []; e.hora = null; this.huecos = null;
+    e.clienteNuevo = { nombre: /\d/.test(this.filtro) ? '' : this.filtro.trim(), tel: /\d/.test(this.filtro) ? this.filtro.trim() : '' };
+    this.pintar();
+  },
+  elegirCliente: function (id) {
+    const c = this.clientes.find((x) => x.id === id); if (!c) return;
+    const e = this.e;
+    if (!e.cliente || e.cliente.id !== c.id) { e.fichas = null; e.mascotas = []; e.porMascota = {}; e.hora = null; this.huecos = null; }
+    e.cliente = c; e.clienteNuevo = null;
+    this.ir(2);
+  },
+
+  // ── Paso 2 · mascotas ──
+  cargarFichas: async function () {
+    const e = this.e, id = e.cliente && e.cliente.id;
+    try {
+      const l = await api('/api/pets?clientId=' + encodeURIComponent(id));
+      if (this.e !== e || !e.cliente || e.cliente.id !== id) return;
+      e.fichas = l.map((p) => ({ key: p.id, petId: p.id, nombre: p.name, raza: p.breed || null, pequena: ncEsPequena(p.size), size: p.size }));
+      if (e.fichas.length === 1 && !e.mascotas.length) e.mascotas = [e.fichas[0]];
+    } catch (err) { e.fichas = []; }
+    if (this.e === e && e.paso === 2) this.repintar();
+  },
+  paso2: function () {
+    const e = this.e;
+    if (e.cliente && !e.fichas) return skeletons(2);
+    const marcada = (k) => e.mascotas.some((m) => m.key === k);
+    let h = '<p class="nc-ayuda">' + (e.cliente ? esc(e.cliente.name || '') + ' · ' : '') + 'Toca una o varias (máx. ' + NC_MAX_MASCOTAS + ').</p>';
+    const todas = (e.fichas || []).concat(e.mascotas.filter((m) => !m.petId));
+    h += todas.map((m) => '<button class="nc-op' + (marcada(m.key) ? ' on' : '') + '" onclick="NuevaCita.alternarMascota(\'' + idSeguro(m.key) + '\')">' +
+      '<b>' + esc(m.nombre) + '</b><span>' + esc([m.raza, m.pequena ? 'Pequeña' : (m.size || '')].filter(Boolean).join(' · ') || (m.petId ? 'En su ficha' : 'Nueva')) + '</span>' +
+      '<i class="nc-check" aria-hidden="true"></i></button>').join('');
+    if (e.nuevaMascota) {
+      h += '<div class="nc-nueva"><label class="aj-lab" for="ncMasc">Nombre de la mascota</label>' +
+        '<input class="aj-input" id="ncMasc" autocomplete="off" value="' + esc(e.nuevaMascota.nombre) + '" oninput="NuevaCita.e.nuevaMascota.nombre=this.value">' +
+        '<div class="nc-dos"><button class="nc-op nc-mini' + (e.nuevaMascota.pequena ? ' on' : '') + '" onclick="NuevaCita.e.nuevaMascota.pequena=true;NuevaCita.pintar()">Pequeña</button>' +
+        '<button class="nc-op nc-mini' + (!e.nuevaMascota.pequena ? ' on' : '') + '" onclick="NuevaCita.e.nuevaMascota.pequena=false;NuevaCita.pintar()">Mediana o grande</button></div>' +
+        '<button class="btn-linea btn-solido nc-ancho" onclick="NuevaCita.anadirMascota()">Añadir</button></div>';
+    } else if (e.mascotas.length < NC_MAX_MASCOTAS) {
+      h += '<button class="btn-linea nc-ancho" onclick="NuevaCita.e.nuevaMascota={nombre:\'\',pequena:false};NuevaCita.pintar()">+ Otra mascota</button>';
+    }
+    return h;
+  },
+  alternarMascota: function (k) {
+    const e = this.e;
+    const i = e.mascotas.findIndex((m) => m.key === k);
+    e.hora = null; this.huecos = null;
+    if (i !== -1) e.mascotas.splice(i, 1);
+    else {
+      if (e.mascotas.length >= NC_MAX_MASCOTAS) return this.error('Como máximo ' + NC_MAX_MASCOTAS + ' mascotas');
+      const m = (e.fichas || []).find((x) => x.key === k); if (m) e.mascotas.push(m);
+    }
+    this.pintar();
+  },
+  anadirMascota: function () {
+    const e = this.e, n = e.nuevaMascota;
+    if (!n || !String(n.nombre).trim()) return this.error('Escribe el nombre de la mascota');
+    if (e.mascotas.length >= NC_MAX_MASCOTAS) return this.error('Como máximo ' + NC_MAX_MASCOTAS + ' mascotas');
+    e.hora = null; this.huecos = null;
+    e.mascotas.push({ key: 'n' + Date.now(), petId: null, nombre: String(n.nombre).trim(), raza: null, pequena: !!n.pequena });
+    e.nuevaMascota = null;
+    this.pintar();
+  },
+
+  // ── Paso 3 · servicios ──
+  paso3: function () {
+    const e = this.e;
+    let h = '';
+    if (e.mascotas.length > 1) {
+      h += '<div class="seg nc-seg"><button class="' + (e.mismo ? 'on' : '') + '" onclick="NuevaCita.mismo(true)">Lo mismo para todas</button>' +
+        '<button class="' + (!e.mismo ? 'on' : '') + '" onclick="NuevaCita.mismo(false)">Cada una lo suyo</button></div>';
+      if (!e.mismo) {
+        if (!e.mascotaActiva || !e.mascotas.some((m) => m.key === e.mascotaActiva)) e.mascotaActiva = e.mascotas[0].key;
+        h += '<div class="seg nc-seg">' + e.mascotas.map((m) => '<button class="' + (m.key === e.mascotaActiva ? 'on' : '') + '" onclick="NuevaCita.activa(\'' + idSeguro(m.key) + '\')">' +
+          esc(m.nombre) + ((e.porMascota[m.key] || []).length ? ' ✓' : '') + '</button>').join('') + '</div>';
+      }
+    }
+    const elegidos = e.mismo ? e.servicios : (e.porMascota[e.mascotaActiva] || []);
+    h += '<div class="nc-grid">' + NC_SERVICIOS.map((x) => {
+      const on = elegidos.indexOf(x.s) !== -1;
+      const off = !on && ncChoca(x.s, elegidos);
+      return '<button class="nc-op nc-serv' + (on ? ' on' : '') + '"' + (off ? ' disabled' : '') + ' onclick="NuevaCita.alternarServicio(' + NC_SERVICIOS.indexOf(x) + ')">' +
+        '<b>' + esc(x.s) + '</b><span>' + esc(x.d) + '</span></button>';
+    }).join('') + '</div>';
+    return h;
+  },
+  mismo: function (v) { this.e.mismo = v; this.e.hora = null; this.huecos = null; this.pintar(); },
+  activa: function (k) { this.e.mascotaActiva = k; this.pintar(); },
+  alternarServicio: function (i) {
+    const e = this.e, s = NC_SERVICIOS[i].s;
+    if (e.mismo) e.servicios = ncAlternar(e.servicios, s);
+    else e.porMascota[e.mascotaActiva] = ncAlternar(e.porMascota[e.mascotaActiva] || [], s);
+    e.hora = null; this.huecos = null;
+    this.pintar();
+  },
+
+  // ── Paso 4 · cuándo ──
+  paso4: function () {
+    const e = this.e, n = ncNecesita(ncTodos(e));
+    let h = '<label class="aj-lab">' + (n.hasta ? 'Día que llega' : 'Día') + '</label>' +
+      Calendario.boton(e.fecha, 'NuevaCita.elegirDia()', 'cal-ancho');
+    if (e.fecha) h += Cupos.tarjeta(e.fecha, true);
+    if (e.fecha && n.huecos) {
+      h += '<label class="aj-lab">Hora</label>';
+      if (this.huecosError) h += '<p class="nc-ayuda">' + esc(this.huecosError) + '</p>';
+      else if (!this.huecos) h += '<div class="nc-horas">' + '<span class="sk nc-sk"></span>'.repeat(6) + '</div>';
+      else if (!this.huecos.length) h += '<p class="nc-ayuda">No queda hora libre ese día. Prueba otro día' + (this.esDueno() ? ' o crea la cita por encima del cupo en el último paso.' : '.') + '</p>';
+      else h += '<div class="nc-horas">' + this.huecos.map((x, i) => '<button class="nc-hora' + (x === e.hora ? ' on' : '') + '" onclick="NuevaCita.elegirHora(' + i + ')">' + esc(x) + '</button>').join('') + '</div>';
+      if (this.huecos && !this.huecos.length && this.esDueno()) {
+        h += '<label class="aj-lab" for="ncHoraF">Hora (por encima del cupo)</label><input class="aj-input" id="ncHoraF" type="time" value="' + esc(e.hora || '') + '" onchange="NuevaCita.e.hora=this.value||null">';
+      }
+    }
+    if (e.fecha && n.hasta) h += '<label class="aj-lab">Día que se va</label>' + Calendario.boton(e.hasta, 'NuevaCita.elegirHasta()', 'cal-ancho');
+    if (e.fecha && n.entradaSalida) {
+      h += '<div class="nc-dos"><div><label class="aj-lab" for="ncEnt">Llega a las</label><input class="aj-input" id="ncEnt" type="time" value="' + esc(e.horaEntrada) + '" onchange="NuevaCita.e.horaEntrada=this.value"></div>' +
+        '<div><label class="aj-lab" for="ncSal">Se va a las</label><input class="aj-input" id="ncSal" type="time" value="' + esc(e.horaSalida) + '" onchange="NuevaCita.e.horaSalida=this.value"></div></div>' +
+        '<p class="aj-hint">Opcional.</p>';
+    }
+    if (e.fecha && n.horaLibre) {
+      h += '<label class="aj-lab" for="ncHoraL">Hora</label><input class="aj-input" id="ncHoraL" type="time" value="' + esc(e.horaLibre) + '" onchange="NuevaCita.e.horaLibre=this.value"><p class="aj-hint">Opcional: no ocupa cupo de grooming.</p>';
+    }
+    return h;
+  },
+  // Calendario con los cupos de cada día debajo del número.
+  elegirDia: function () {
+    const e = this.e, n = ncNecesita(ncTodos(e)), yo = this;
+    Calendario.abrir({
+      valor: e.fecha, min: hoyYmd(), titulo: 'Elige el día',
+      marca: (y) => ncNivelCupo(Cupos.dias[y]),
+      // Día cerrado: solo boarding (regla del servidor).
+      desactivar: (y) => { const d = Cupos.dias[y]; return !!d && d.estado === 'cerrado' && !n.soloBoarding; },
+      alMover: (anio, mes) => Cupos.cargarMes(anio, mes).then(() => { if (Calendario.op) Calendario.pintar(); }),
+      elegir: (y) => { e.fecha = y; e.hora = null; if (e.hasta && e.hasta <= y) e.hasta = null; yo.huecos = null; yo.pintar(); yo.cargarCuposDe(y); yo.cargarHuecos(); },
+      volver: () => yo.pintar(),
+    });
+    const base = e.fecha || hoyYmd();
+    Cupos.cargarMes(Number(base.slice(0, 4)), Number(base.slice(5, 7)) - 1).then(() => { if (Calendario.op) Calendario.pintar(); });
+  },
+  elegirHasta: function () {
+    const e = this.e, yo = this;
+    Calendario.abrir({ valor: e.hasta || sumarDias(e.fecha, 1), min: sumarDias(e.fecha, 1), titulo: 'Día que se va',
+      elegir: (y) => { e.hasta = y; yo.pintar(); }, volver: () => yo.pintar() });
+  },
+  elegirHora: function (i) { const h = this.huecos && this.huecos[i]; if (!h) return; this.e.hora = h; this.pintar(); },
+  cargarCuposDe: async function (y) {
+    if (Cupos.dias[y]) return;
+    const ok = await Cupos.cargar(y, sumarDias(y, 6));
+    if (ok && this.e && this.e.paso === 4) this.repintar();
+  },
+  cargarHuecos: async function () {
+    const e = this.e;
+    if (!e || !e.fecha || !ncNecesita(ncTodos(e)).huecos) return;
+    const clave = e.fecha + '|' + JSON.stringify(ncConsultasHuecos(e));
+    this.huecosClave = clave; this.huecos = null; this.huecosError = null;
+    try {
+      const rs = await Promise.all(ncConsultasHuecos(e).map((q) => api(q)));
+      if (this.huecosClave !== clave) return;
+      this.huecos = ncIntersectar(rs.map((r) => ((r.dias && r.dias[0] && r.dias[0].huecos) || [])));
+      // Una hora elegida antes que ya no está libre se suelta (con horas libres que elegir).
+      if (e.hora && this.huecos.length && this.huecos.indexOf(e.hora) === -1) e.hora = null;
+    } catch (err) { if (this.huecosClave === clave) this.huecosError = 'No se pudieron cargar las horas: ' + err.message; }
+    if (this.e === e && e.paso === 4) this.repintar();
+  },
+
+  // ── Paso 5 · transporte ──
+  paso5: function () {
+    const t = this.e.transporte;
+    return '<div class="nc-dos nc-grande">' +
+      '<button class="nc-op' + (t === true ? ' on' : '') + '" onclick="NuevaCita.transporte(true)"><b>Sí, con transporte</b><span>Se crean la ida y la vuelta para el conductor</span></button>' +
+      '<button class="nc-op' + (t === false ? ' on' : '') + '" onclick="NuevaCita.transporte(false)"><b>No, lo traen</b><span>El cliente lo trae y lo recoge</span></button></div>';
+  },
+  transporte: function (v) { this.e.transporte = v; this.ir(6); },
+
+  // ── Paso 6 · resumen ──
+  paso6: function () {
+    const e = this.e, n = ncNecesita(ncTodos(e));
+    const fila = (l, v) => v ? '<div class="det-fila"><span>' + esc(l) + '</span><b>' + esc(v) + '</b></div>' : '';
+    const cli = e.cliente ? (e.cliente.name || 'Sin nombre') : String(e.clienteNuevo.nombre).trim() + ' (nuevo)';
+    const masc = e.mascotas.map((m) => m.nombre + (e.mismo ? '' : ': ' + ncServiciosDe(e, m).join(' + '))).join(e.mismo ? ', ' : ' · ');
+    let cuando = diaBonito(e.fecha);
+    if (n.huecos && e.hora) cuando += ' · ' + e.hora;
+    else if (n.horaLibre && e.horaLibre) cuando += ' · ' + e.horaLibre;
+    let h = '<div class="det">' + fila('Cliente', cli) + fila(e.mascotas.length > 1 ? 'Mascotas' : 'Mascota', masc) +
+      (e.mismo ? fila('Servicio', e.servicios.join(' + ')) : '') +
+      fila(n.hasta ? 'Llega' : 'Día', cuando) + (n.hasta ? fila('Se va', diaBonito(e.hasta)) : '') +
+      (n.entradaSalida && (e.horaEntrada || e.horaSalida) ? fila('Horario', (e.horaEntrada || '—') + ' a ' + (e.horaSalida || '—')) : '') +
+      fila('Transporte', e.transporte ? 'Sí, ida y vuelta' : 'No') + '</div>' +
+      '<label class="aj-lab" for="ncNotas">Nota (opcional)</label>' +
+      '<textarea id="ncNotas" rows="2" oninput="NuevaCita.e.notas=this.value">' + esc(e.notas) + '</textarea>';
+    if (this.sinHueco) {
+      h += '<div class="nc-aviso"><b>' + esc(this.sinHueco) + '</b>' +
+        (this.esDueno() ? '<button class="btn-linea btn-solido nc-ancho" onclick="NuevaCita.crear(true)">Crearla igual</button>' : '<span>Vuelve atrás y elige otra hora.</span>') + '</div>';
+    }
+    return h;
+  },
+  crear: async function (forzar) {
+    const e = this.e; if (!e || this.guardando) return;
+    e.forzar = forzar === true && this.esDueno();
+    const p = ncCuerpo(e);
+    this.guardando = true; this.sinHueco = false; this.pintar();
+    let r;
+    try { r = await apiRaw(p.ruta, { method: 'POST', body: p.body }); }
+    catch (err) { r = { code: 0, body: { error: 'Sin conexión: la cita no se creó' } }; }
+    this.guardando = false;
+    const sigue = this.e === e && this.visible();
+    if (r.code !== 200) {
+      if (r.code === 401) return;                 // la sesión terminó: ya se muestra el login
+      const msg = (r.body && r.body.error) || 'No se pudo crear la cita';
+      if (!sigue) return toast(msg);
+      // Solo "no hay sitio" se puede pasar por encima (lo decide el servidor con su código).
+      this.sinHueco = r.body && r.body.code === 'sin_hueco' ? msg : false;
+      this.pintar();
+      if (!this.sinHueco) this.error(msg);
+      return;
+    }
+    const n = e.mascotas.length, fecha = e.fecha;
+    if (this.e === e) { this.e = null; if (sigue) Hoja.cerrar(); }
+    toast(n > 1 ? n + ' citas creadas' : 'Cita creada');
+    Cupos.olvidar();
+    Citas.trasCrear(fecha);
   },
 };
 
@@ -1727,6 +2314,7 @@ const Ajustes = {
     try { if (Vivo.ws) Vivo.ws.close(); } catch (e) {}
     Vivo.conectar();
     // Que las pantallas vuelvan a pedir datos al nuevo servidor.
+    Cupos.olvidar(); Cupos.noDisponible = false;
     Citas.cargado = Clientes.cargado = Transporte.cargado = false;
     toast('Servidor guardado');
   },
@@ -1757,6 +2345,7 @@ const Ajustes = {
     Avis.alCerrarSesion();
     Revision.alCerrarSesion();
     Citas.cargado = Clientes.cargado = Transporte.cargado = false;
+    Clientes.lista = []; Cupos.olvidar(); Cupos.noDisponible = false; NuevaCita.e = null;
     App.ir('citas');   // deja lista la primera pestaña para el próximo login
     Auth.mostrarLogin();
   },

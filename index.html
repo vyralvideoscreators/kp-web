@@ -488,6 +488,69 @@
   .guia-ico.guia-app { background: var(--ink); color: #fff; font-weight: 700; font-size: 18px; }
 
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+  /* ── Nueva cita (paso a paso) ── */
+  .nc-fab { position: fixed; right: 16px; bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom)); z-index: 40; height: 52px; padding: 0 20px 0 16px; border: 0; border-radius: 999px; background: var(--ink); color: #fff; font: inherit; font-size: 16px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; box-shadow: var(--sombra); }
+  .nc-fab svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; }
+  .nc-fab:active { transform: scale(0.97); }
+  #p-citas { padding-bottom: 88px; }
+  .nc-prog { display: flex; gap: 4px; margin-bottom: 12px; }
+  .nc-prog span { flex: 1; height: 4px; border-radius: 2px; background: var(--surface-2); }
+  .nc-prog span.on { background: var(--ink); }
+  .nc-cab { display: flex; align-items: center; justify-content: space-between; }
+  .nc-paso { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .nc-x { width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 22px; line-height: 1; }
+  .nc-cuerpo { margin-top: 12px; }
+  .nc-ayuda { font-size: 14px; color: var(--ink-2); margin: 0 0 10px; }
+  .nc-lista { max-height: 44vh; overflow-y: auto; margin: 8px 0; }
+  .nc-op { position: relative; width: 100%; min-height: 56px; margin-bottom: 8px; padding: 10px 44px 10px 14px; border: 2px solid transparent; border-radius: var(--r-card); background: var(--surface); color: var(--ink); font: inherit; text-align: left; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+  .nc-op b { font-size: 16px; line-height: 20px; font-weight: 600; }
+  .nc-op span { font-size: 13px; line-height: 18px; color: var(--ink-2); }
+  .nc-op.on { border-color: var(--ink); background: var(--bg); }
+  .nc-op:disabled { opacity: .38; }
+  .nc-op:not(:disabled):active { transform: scale(0.99); }
+  .nc-check { position: absolute; right: 14px; top: 50%; width: 22px; height: 22px; margin-top: -11px; border-radius: 50%; border: 2px solid var(--faint); }
+  .nc-op.on .nc-check { border-color: var(--ink); background: var(--ink); box-shadow: inset 0 0 0 4px var(--bg); }
+  .nc-cli { min-height: 52px; padding-right: 14px; }
+  .nc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .nc-grid .nc-op { margin: 0; padding-right: 12px; min-height: 64px; }
+  .nc-dos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .nc-dos .nc-op { margin: 0; }
+  .nc-grande .nc-op { min-height: 120px; padding-right: 14px; }
+  .nc-mini { min-height: 44px; padding: 8px 12px; align-items: center; text-align: center; }
+  .nc-nueva { padding: 12px; margin-bottom: 8px; border-radius: var(--r-card); background: var(--surface); }
+  .nc-nueva .aj-input { background: var(--bg); }
+  .nc-nueva .nc-dos { margin: 8px 0; }
+  .nc-nueva .nc-op { background: var(--bg); }
+  .nc-ancho { width: 100%; margin-top: 4px; }
+  .nc-seg { margin-bottom: 12px; }
+  .nc-horas { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+  .nc-hora { min-height: 44px; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .nc-hora.on { background: var(--ink); color: #fff; }
+  .nc-sk { height: 44px; border-radius: 999px; }
+  .nc-error { min-height: 20px; margin: 8px 0 0; font-size: 14px; font-weight: 600; color: var(--rojo); }
+  .nc-error:empty { min-height: 0; margin: 0; }
+  .nc-aviso { margin-top: 12px; padding: 12px; border-radius: var(--r-card); background: var(--warn-bg); color: var(--pend-tx); font-size: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .nc-pie { position: sticky; bottom: calc(-12px - env(safe-area-inset-bottom)); margin: 16px -16px calc(-12px - env(safe-area-inset-bottom)); padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
+  .hoja .aj-lab { display: block; margin: 12px 0 6px; }
+  .hoja .cal-campo { margin-bottom: 4px; }
+  /* Cupos: tarjeta de la agenda y marca en el calendario */
+  .cupo-tarjeta { display: flex; align-items: center; gap: 14px; margin: 8px 0; }
+  .cupo-num { flex: 0 0 auto; min-width: 56px; height: 56px; padding: 0 6px; border-radius: var(--r-card); background: var(--ok-bg); color: var(--ok); font-size: 22px; font-weight: 700; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+  .cupo-num.poco { background: var(--warn-bg); color: var(--pend-tx); }
+  .cupo-num.lleno { background: var(--rojo-bg); color: var(--rojo); }
+  .cupo-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .cupo-txt b { font-size: 16px; line-height: 20px; }
+  .cupo-sub { font-size: 13px; line-height: 18px; color: var(--ink-2); }
+  .cupo-barra { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+  .cupo-barra span { display: block; height: 100%; background: var(--ink); border-radius: 3px; }
+  .cupo-mas { font-size: 24px; color: var(--faint); }
+  .cal-dia.con-marca { padding-bottom: 10px; }
+  .cal-marca { position: absolute; left: 0; right: 0; bottom: 2px; font-size: 10px; line-height: 12px; font-weight: 700; color: var(--ok); }
+  .cal-dia.m-poco .cal-marca { color: var(--pend-tx); }
+  .cal-dia.m-lleno .cal-marca { color: var(--rojo); }
+  .cal-dia.sel .cal-marca { color: #fff; }
+  .cal-dia.con-marca.hoy::after { bottom: auto; top: 4px; }
 </style>
 </head>
 <body>
@@ -581,7 +644,7 @@
 <div class="velo" id="velo" onclick="Hoja.fondo()"></div>
 <div class="hoja" id="hoja"></div>
 
-<script src="app.js?v=22"></script>
+<script src="app.js?v=23"></script>
 <script>
   // PWA: registra el Service Worker (sw.js). Solo en contexto seguro (HTTPS o
   // localhost); en la app de Android, que carga por http desde la red local,
